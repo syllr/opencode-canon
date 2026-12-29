@@ -1,0 +1,21 @@
+{
+  "type": "capability",
+  "title": "{产品能力标题}",
+  "description": "{能力模型说明}",
+  "legend": "{线型 = 状态，颜色 = 优先级}",
+  "domains": [
+    {
+      "key": "{domain-key}",
+      "name": "{能力域}",
+      "capabilities": [
+        {
+          "id": "{cap-id}",
+          "name": "{能力名}",
+          "description": "{能力说明}",
+          "priority": "core",
+          "planned": false
+        }
+      ]
+    }
+  ]
+}

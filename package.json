@@ -1,0 +1,26 @@
+{
+  "name": "opencode-scaffold",
+  "version": "0.1.0",
+  "description": "Project engineering scaffold plugin for OpenCode: documentation skills, templates, and deterministic docs checks.",
+  "type": "module",
+  "main": "src/plugin.js",
+  "exports": {
+    ".": "./src/plugin.js",
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "gui",
+    "rules",
+    "skills",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "docs",
+    "scaffold"
+  ],
+  "license": "MIT"
+}

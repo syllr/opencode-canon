@@ -1,0 +1,25 @@
+{
+  "type": "role",
+  "title": "{角色名}",
+  "description": "",
+  "position": "{定位与职责}",
+  "journey": [
+    {
+      "kind": "message",
+      "from": "{角色}",
+      "to": "{系统组件}",
+      "text": "{用户动作或系统响应}",
+      "return": false
+    },
+    {
+      "kind": "alt",
+      "label": "{条件分支}"
+    }
+  ],
+  "stories": [
+    {
+      "title": "{故事标题}",
+      "story": "作为{角色}，我想要{目标}，以便{价值}。"
+    }
+  ]
+}

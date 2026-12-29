@@ -1,0 +1,42 @@
+{
+  "type": "domain",
+  "title": "{域名称}域",
+  "description": "{覆盖范围与边界说明}",
+  "aggregates": [
+    {
+      "name": "{聚合名}",
+      "responsibility": "{聚合职责}",
+      "rules": [
+        {
+          "id": "R1",
+          "text": "{业务规则}"
+        }
+      ],
+      "states": [
+        {
+          "name": "{状态名}",
+          "states": [
+            {
+              "key": "enabled",
+              "label": "启用"
+            }
+          ],
+          "transitions": [
+            {
+              "from": "[*]",
+              "to": "enabled",
+              "fromLabel": "起点",
+              "toLabel": "启用",
+              "trigger": "{触发条件}"
+            }
+          ]
+        }
+      ],
+      "stateNotes": [],
+      "events": []
+    }
+  ],
+  "notes": [
+    "{边界说明}"
+  ]
+}

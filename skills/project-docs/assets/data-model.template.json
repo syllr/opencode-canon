@@ -1,0 +1,75 @@
+{
+  "type": "data-model",
+  "title": "{域数据模型标题}",
+  "description": "{覆盖范围与不覆盖边界}",
+  "models": [
+    {
+      "name": "{数据模型}",
+      "assets": [
+        {
+          "asset": "{数据资产}",
+          "storage": "{存储介质}",
+          "type": "业务数据"
+        }
+      ],
+      "storageEntities": [
+        {
+          "medium": "{存储介质}",
+          "entity": "{存储实体}",
+          "tableFile": "{表 / 文件}",
+          "ownerModel": "{归属模型}",
+          "purpose": "{用途}",
+          "build": "{数据构建方式}"
+        }
+      ],
+      "er": {
+        "nodes": [
+          {
+            "id": "n1",
+            "label": "{实体}"
+          }
+        ],
+        "edges": [],
+        "groups": [
+          {
+            "key": "g1",
+            "label": "{分组}",
+            "members": [
+              "n1"
+            ]
+          }
+        ]
+      },
+      "flows": {
+        "nodes": [
+          {
+            "id": "n1",
+            "label": "{实体}"
+          }
+        ],
+        "edges": [
+          {
+            "from": "n1",
+            "to": "n1",
+            "label": "{操作}"
+          }
+        ],
+        "groups": []
+      }
+    }
+  ],
+  "diagrams": [
+    {
+      "id": "{domain}-er",
+      "title": "{域} ER",
+      "src": "../assets/{domain}-er.html",
+      "alt": "{图说明}"
+    },
+    {
+      "id": "{domain}-data-flow",
+      "title": "{域}数据流转",
+      "src": "../assets/{domain}-data-flow.html",
+      "alt": "{图说明}"
+    }
+  ]
+}

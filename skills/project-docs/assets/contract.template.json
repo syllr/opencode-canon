@@ -1,0 +1,39 @@
+{
+  "type": "contract",
+  "title": "{接口与错误契约标题}",
+  "description": "组件/进程级接口契约（文件 + 入口函数指针）与错误重试契约。",
+  "components": [
+    {
+      "id": "{component-id}",
+      "name": "{组件名}",
+      "inbound": [
+        {
+          "id": "{entry-id}",
+          "title": "{契约标题}",
+          "file": "{仓库根相对文件}",
+          "functions": [
+            "{入口函数}"
+          ]
+        }
+      ],
+      "outbound": [
+        {
+          "id": "{entry-id}",
+          "title": "{契约标题}",
+          "file": "{仓库根相对文件}",
+          "functions": [
+            "{入口函数}"
+          ],
+          "target": "{目标组件 id}"
+        }
+      ]
+    }
+  ],
+  "errorRetry": {
+    "response": "{错误响应字段}",
+    "retryable": "{可重试范围}",
+    "idempotencyBackoff": "{幂等与退避}",
+    "retryAfter": "{Retry-After 规则}",
+    "branching": "{分支判定规则}"
+  }
+}
