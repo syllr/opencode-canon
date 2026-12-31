@@ -7,6 +7,19 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const docSchema = require('../gui/doc-schema.js');
 
+const docsListOutput = {
+    type: 'array',
+    items: {
+        type: 'object',
+        properties: {
+            path: { type: 'string' },
+            type: { type: 'string' },
+            title: { type: 'string' },
+        },
+        required: ['path', 'type', 'title'],
+    },
+};
+
 function listDocFiles(root) {
     const docsRoot = path.join(root, 'docs');
     const out = [];
@@ -38,7 +51,7 @@ function listDocFiles(root) {
  * module: docs
  * id: docs-tools
  * title: docs 文档清单工具
- * response.error.format: 单个文件读取失败跳过该文件；成功返回 { content: string }
+ * response.error.format: 单个文件读取失败跳过该文件；成功返回 { output: Doc[], content: string }
  * response.error.branch: 按路径边界与文件读取失败分支处理，不匹配错误文本做业务分支
  */
 export function registerDocsTools(ctx, root) {
@@ -58,6 +71,7 @@ export function registerDocsTools(ctx, root) {
                 },
                 additionalProperties: false,
             },
+            output: docsListOutput,
             options: { namespace: 'docs', codemode: { pinned: true } },
             execute: async (input) => {
                 const wanted = input && typeof input.type === 'string' ? input.type.trim() : '';
@@ -74,7 +88,7 @@ export function registerDocsTools(ctx, root) {
                     if (wanted && parsed.type !== wanted) continue;
                     docs.push({ path: rel, type: parsed.type, title: parsed.title });
                 }
-                return { content: JSON.stringify(docs, null, 2) };
+                return { output: docs, content: JSON.stringify(docs, null, 2) };
             },
         });
     });

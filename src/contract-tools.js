@@ -19,6 +19,94 @@ const BLOCK_COMMENT_EXTS = new Set([
     '.swift', '.scala', '.php', '.dart',
 ]);
 
+const candidateOutput = {
+    type: 'object',
+    properties: {
+        name: { type: 'string' },
+        qualifiedName: { type: 'string' },
+        kind: { type: 'string' },
+        signature: { type: 'string' },
+        file: { type: 'string' },
+        line: { type: 'number' },
+        exported: { type: 'boolean' },
+        visibility: { type: 'string' },
+    },
+};
+const edgeSummaryOutput = {
+    type: 'object',
+    properties: {
+        total: { type: 'number' },
+        crossFile: { type: 'number' },
+        samples: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    name: { type: 'string' },
+                    file: { type: 'string' },
+                    line: { type: 'number' },
+                },
+            },
+        },
+    },
+};
+const inspectSymbolOutput = {
+    type: 'object',
+    properties: {
+        name: { type: 'string' },
+        qualifiedName: { type: 'string' },
+        kind: { type: 'string' },
+        signature: { type: 'string' },
+        file: { type: 'string' },
+        line: { type: 'number' },
+        endLine: { type: 'number' },
+        exported: { type: 'boolean' },
+        visibility: { type: 'string' },
+        status: { type: 'string' },
+        contract: {
+            type: 'object',
+            properties: {
+                found: { type: 'boolean' },
+                valid: { type: 'boolean' },
+                entry: {},
+                issues: { type: 'array', items: { type: 'string' } },
+            },
+        },
+        callers: edgeSummaryOutput,
+        callees: edgeSummaryOutput,
+    },
+};
+const scanOutput = {
+    anyOf: [
+        { type: 'string' },
+        {
+            type: 'object',
+            properties: {
+                path: { type: 'string' },
+                count: { type: 'number' },
+                truncated: { type: 'boolean' },
+                candidates: { type: 'array', items: candidateOutput },
+            },
+            required: ['path', 'count', 'truncated', 'candidates'],
+        },
+    ],
+};
+const inspectOutput = {
+    anyOf: [
+        { type: 'string' },
+        {
+            type: 'object',
+            properties: {
+                path: { type: 'string' },
+                count: { type: 'number' },
+                truncated: { type: 'boolean' },
+                symbols: { type: 'array', items: inspectSymbolOutput },
+            },
+            required: ['path', 'count', 'truncated', 'symbols'],
+        },
+    ],
+};
+
 function sqlQuote(value) {
     return "'" + String(value || "").replace(/'/g, "''") + "'";
 }
@@ -446,7 +534,7 @@ function callEdgeMap(dbPath, nodes) {
  * module: contract
  * id: contract-tools
  * title: 契约扫描、检查与标记工具
- * response.error.format: CodeGraph 未就绪返回 { content: string } 提示；path 越界/符号不存在/字段校验失败抛出含路径、符号或问题文本的 Error
+ * response.error.format: scan/inspect 的 CodeGraph 未就绪返回 { output: string, content: string } 提示，成功返回结构化 { output, content: string }；set/remove 返回 { content: string }；path 越界/符号不存在/字段校验失败抛出含路径、符号或问题文本的 Error
  * response.error.branch: 按 CodeGraph 状态/path 边界/符号匹配/字段校验分支处理，不匹配错误文本做业务分支
  */
 export function registerContractTools(ctx, root) {
@@ -467,10 +555,11 @@ export function registerContractTools(ctx, root) {
                 },
                 additionalProperties: false,
             },
+            output: scanOutput,
             options: { namespace: "contract", codemode: { pinned: true } },
             execute: async (input) => {
                 const prepared = await prepareCodeGraph(root);
-                if (prepared.message) return { content: prepared.message };
+                if (prepared.message) return { output: prepared.message, content: prepared.message };
                 const status = prepared.status;
                 const rel = input && input.path ? normalizeRel(root, input.path) : "";
                 const filter = rel ? ` AND (n.file_path = ${sqlQuote(rel)} OR instr(n.file_path, ${sqlQuote(rel + "/")}) = 1)` : "";
@@ -498,7 +587,8 @@ export function registerContractTools(ctx, root) {
                     exported: !!row.is_exported,
                     visibility: row.visibility || "",
                 }));
-                return { content: JSON.stringify({ path: rel, count: candidates.length, truncated, candidates }, null, 2) };
+                const result = { path: rel, count: candidates.length, truncated, candidates };
+                return { output: result, content: JSON.stringify(result, null, 2) };
             },
         });
 
@@ -516,6 +606,7 @@ export function registerContractTools(ctx, root) {
                 required: ["path"],
                 additionalProperties: false,
             },
+            output: inspectOutput,
             options: { namespace: "contract", codemode: { pinned: true } },
             execute: async (input) => {
                 const rel = normalizeRel(root, input && input.path);
@@ -523,7 +614,7 @@ export function registerContractTools(ctx, root) {
                 if (!existsSync(abs)) throw new Error("文件或目录不存在：" + rel);
                 const isDir = statSync(abs).isDirectory();
                 const prepared = await prepareCodeGraph(root);
-                if (prepared.message) return { content: prepared.message };
+                if (prepared.message) return { output: prepared.message, content: prepared.message };
                 let nodes = [];
                 try {
                     nodes = queryNodes(prepared.status.dbPath, rel, isDir, NODE_KINDS);
@@ -558,7 +649,8 @@ export function registerContractTools(ctx, root) {
                         callees: edges.callees.get(node.id),
                     };
                 });
-                return { content: JSON.stringify({ path: rel, count: symbols.length, truncated, symbols }, null, 2) };
+                const result = { path: rel, count: symbols.length, truncated, symbols };
+                return { output: result, content: JSON.stringify(result, null, 2) };
             },
         });
 

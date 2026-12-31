@@ -9,6 +9,46 @@ const debtSchema = require('../gui/debt-schema.js');
 
 const EDITABLE_FIELDS = debtSchema.FIELD_DEFS.map((field) => field.key);
 
+const debtListOutput = {
+    type: 'object',
+    properties: {
+        path: { type: 'string' },
+        exists: { type: 'boolean' },
+        title: { type: 'string' },
+        items: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    id: { type: 'string' },
+                    kind: { type: 'string' },
+                    severity: { type: 'string' },
+                    title: { type: 'string' },
+                    defect: { type: 'string' },
+                    reason: { type: 'string' },
+                    consequence: { type: 'string' },
+                    trigger: { type: 'string' },
+                    plan: { type: 'string' },
+                    codeRefs: {
+                        type: 'array',
+                        items: {
+                            type: 'object',
+                            properties: {
+                                path: { type: 'string' },
+                                line: { type: 'number' },
+                            },
+                            required: ['path'],
+                        },
+                    },
+                },
+                required: ['kind', 'severity', 'title', 'defect', 'consequence'],
+            },
+        },
+        issues: { type: 'array', items: { type: 'string' } },
+    },
+    required: ['path', 'exists', 'title', 'items', 'issues'],
+};
+
 function debtFile(root) {
     return path.join(root, debtSchema.DEBT_PATH);
 }
@@ -107,7 +147,7 @@ function fieldsInputProperties() {
  * module: debt
  * id: debt-tools
  * title: 技术债清单工具
- * response.error.format: schema 校验/id 查找/JSON 解析失败抛出含 pointer 或 id 的 Error；成功返回 { content: string }
+ * response.error.format: schema 校验/id 查找/JSON 解析失败抛出含 pointer 或 id 的 Error；成功返回 { content: string }（list 另返回结构化 output）
  * response.error.branch: 按 schema 校验/条目不存在/JSON 解析分支处理，不匹配错误文本做业务分支
  */
 export function registerDebtTools(ctx, root) {
@@ -121,6 +161,7 @@ export function registerDebtTools(ctx, root) {
             name: 'list',
             description: '读取当前工作区 docs/TECH-DEBT.json，返回条目与校验问题；文件不存在时返回空列表。',
             input: { type: 'object', properties: {}, additionalProperties: false },
+            output: debtListOutput,
             options: { namespace: 'debt', codemode: { pinned: true } },
             execute: async () => {
                 let doc = null;
@@ -133,15 +174,14 @@ export function registerDebtTools(ctx, root) {
                 const items = doc && Array.isArray(doc.items) ? doc.items : [];
                 const issues = doc ? debtSchema.validateDebtDoc(doc).map((issue) => `${issue.pointer}: ${issue.message}`) : [];
                 if (parseIssue) issues.unshift(parseIssue);
-                return {
-                    content: formatJson({
-                        path: debtSchema.DEBT_PATH,
-                        exists: doc !== null || parseIssue !== '',
-                        title: (doc && doc.title) || '技术债清单',
-                        items: items,
-                        issues: issues,
-                    }),
+                const result = {
+                    path: debtSchema.DEBT_PATH,
+                    exists: doc !== null || parseIssue !== '',
+                    title: (doc && doc.title) || '技术债清单',
+                    items: items,
+                    issues: issues,
                 };
+                return { output: result, content: formatJson(result) };
             },
         });
 

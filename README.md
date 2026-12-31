@@ -19,25 +19,25 @@ OpenCode 项目工程化脚手架插件：Markdown 文档体系、工程规则�
 - 项目宪法写入：项目启用时（`/canon <模式>`、面板启用、插件加载发现已启用）由插件把通用项目宪法模板（文档体系、跨目录通用规范、阶段与兼容性，不含项目专属目录）写入/刷新项目根 `AGENTS.md` 的受管区块 `<!-- opencode-canon:begin -->` … `<!-- opencode-canon:end -->`；只替换受管区块，块外项目内容与目录架构原样保留；`/canon off` 不删除项目宪法。
 - 项目开关与规则强度都持久化在 OpenCode 插件 Store（服务端 `ctx.storage`，key `project/<rootPath>`，值 `{ enabled, mode }`）：每个项目一份，`enabled: true` 才启用；关闭后不加载 skills、不注册插件工具、不注入规则。GUI 面板通过插件 RPC（`getState` / `setEnabled` / `setMode`）读写同一份状态，不读写项目文件。启用时后台准备 CodeGraph（固定 1.5.0，首次下载并校验 SHA256 到 `~/.opencode/canon/codegraph/`，项目索引建在外部缓存目录并通过项目内被忽略的 `.codegraph` 软链接访问）。
 - 插件原生文档清单工具（`ctx.tool.transform` 注册，命名空间 `docs`，仅项目启用时存在；唯一工具 `codemode: { pinned: true }` 常驻 Code Mode catalog）：
-  - `tools.docs.list`：列出 `docs/**/*.md` 内容文档的 path/type/title，可按 `type` 过滤；文档内容直接用普通文本文件读写，不再提供 read/write/patch 工具。
+  - `tools.docs.list`：列出 `docs/**/*.md` 内容文档的 path/type/title，可按 `type` 过滤；结构化 `output` 为数组，`content` 为 JSON 文本；文档内容直接用普通文本文件读写，不再提供 read/write/patch 工具。
 - 插件原生计划工具（`ctx.tool.transform` 注册，命名空间 `plan`，仅项目启用时存在；4 个工具全部 `codemode: { pinned: true }` 常驻 Code Mode catalog；只操作当前项目归属的 `~/.opencode/plan` Markdown 计划）：
-  - `tools.plan.list`：列出当前工作区的计划元数据（name/path/title/project/modified/size/tasks），不列其他项目；
+  - `tools.plan.list`：列出当前工作区的计划元数据（name/path/title/project/modified/size/tasks），不列其他项目；结构化 `output` 为 Plan 数组，`content` 为 JSON 文本；
   - `tools.plan.read`：读取计划原文；
   - `tools.plan.write`：创建/替换计划，校验 frontmatter `template: opencode-canon/plan` 与 `project`；
   - `tools.plan.remove`：校验 frontmatter `project` 归属当前工作区后删除计划。
 - 插件原生技术债工具（`ctx.tool.transform` 注册，命名空间 `debt`，仅项目启用时存在；4 个工具全部 `codemode: { pinned: true }` 常驻 Code Mode catalog；操作 `docs/TECH-DEBT.json`，写前按技术债 schema 校验）：
-  - `tools.debt.list`：读取清单条目与校验问题；文件不存在返回空列表；
+  - `tools.debt.list`：读取清单条目与校验问题；文件不存在返回空列表；结构化 `output` 为 `{ path, exists, title, items, issues }`，`content` 为 JSON 文本；
   - `tools.debt.add`：新增一条技术债（必填 `kind`/`severity`/`title`/`defect`/`consequence`，可选 `id`/`reason`/`trigger`/`plan`/`codeRefs`；未传 `id` 自动生成 `debt-N`）；
   - `tools.debt.update`：按 `id` 修改条目字段（不允许改 `id`）；
   - `tools.debt.remove`：按 `id` 删除条目。
 - 插件原生契约工具（`ctx.tool.transform` 注册，命名空间 `contract`，基于 CodeGraph；4 个工具全部 `codemode: { pinned: true }` 常驻 Code Mode catalog）：
-  - `tools.contract.scan`：按可选 `path` 列出 public/exported 但文档注释缺少 `@contract` 的公开/导出函数/方法候选（名称、签名、file:line），按需查漏；
-  - `tools.contract.inspect`：按 `path` + 可选 `symbol`/`line` 检查声明的 `@contract` 状态、解析问题与跨文件调用线索，返回 `contract` / `contract-invalid` / `candidate` / `internal`；
+  - `tools.contract.scan`：按可选 `path` 列出 public/exported 但文档注释缺少 `@contract` 的公开/导出函数/方法候选（名称、签名、file:line），按需查漏；结构化 `output` 为 `{ path, count, truncated, candidates }`（未就绪为提示字符串），`content` 为对应文本；
+  - `tools.contract.inspect`：按 `path` + 可选 `symbol`/`line` 检查声明的 `@contract` 状态、解析问题与跨文件调用线索，返回 `contract` / `contract-invalid` / `candidate` / `internal`；结构化 `output` 为 `{ path, count, truncated, symbols }`（未就绪为提示字符串），`content` 为对应文本；
   - `tools.contract.set`：给目标声明写入或更新 `@contract` 段（`kind` 为 `inbound`/`outbound`/`job`；`responseError` / `retryError` 映射对应字段；保留原注释说明，写后同步 CodeGraph）；
   - `tools.contract.remove`：删除目标声明文档注释里的 `@contract` 段，保留其他说明，写后同步 CodeGraph。
 - 插件原生 CodeGraph 工具（`ctx.tool.transform` 注册，命名空间 `codegraph`，随项目启用/关闭注册或卸载；未就绪/未索引时返回明确提示；8 个工具全部 `codemode: { pinned: true }`，常驻 Code Mode catalog，每次请求直接列出路径、签名与描述）：
   - 查询类：`tools.codegraph.explore`（源码、调用路径与影响范围）、`tools.codegraph.query`（符号搜索）、`tools.codegraph.node`（单符号源码与调用链）、`tools.codegraph.callers` / `tools.codegraph.callees`（精确调用方/被调用方，默认上限 200）、`tools.codegraph.impact`（修改影响面）。查询前先执行增量 `codegraph sync`，输出过滤 file 节点并压缩为紧凑列表。
-  - 配置类：`tools.codegraph.config_get` 读取项目根 `codegraph.json`；`tools.codegraph.config_update` 修改 `extensions` / `includeIgnored` / `exclude` / `include`（`null` 删除字段，未知字段/非法类型校验失败不写入），写入后执行 `codegraph index` 重建索引。写工具声明权限动作 `canon.codegraph.config`，执行时再调用 `ctx.permission.assert`，用户拒绝则不写文件、不重建索引；不拦截 edit/write/shell 直接修改配置。
+  - 配置类：`tools.codegraph.config_get` 读取项目根 `codegraph.json`；`tools.codegraph.config_update` 修改 `extensions` / `includeIgnored` / `exclude` / `include`（`null` 删除字段，未知字段/非法类型校验失败不写入），写入后执行 `codegraph index` 重建索引；两个工具均声明结构化 `output`，`content` 为 JSON 文本。写工具声明权限动作 `canon.codegraph.config`，执行时再调用 `ctx.permission.assert`，用户拒绝则不写文件、不重建索引；不拦截 edit/write/shell 直接修改配置。
 - `/canon none|lean|grill`：启用本项目并切换规则强度；`/canon off`：关闭本项目；`/canon` 报告当前状态。规则强度与开关一起持久化在当前项目的 OpenCode Store 记录（`{ enabled, mode }`），默认 `none`。
   - `none`（无）：不注入 Ponytail / Grill 规则，仅保留一行 CodeGraph 工具路由提示（`tools.codegraph.explore` 优先，不可用回退 Read/Grep）；skills、docs/plan/contract/codegraph 工具与项目视图面板照常可用，按需加载 skill。
   - `lean`（精简）：注入 Ponytail 核心规则——懒资深工程师、最小完整改动、先读调用方、安全红线、Bug fix 三态格式、技术债写入 `docs/TECH-DEBT.json` 清单。
@@ -53,7 +53,7 @@ OpenCode 项目工程化脚手架插件：Markdown 文档体系、工程规则�
     - 左侧为 `docs/` 文件树：顶部有 `类型 [全部 (N) ▾]` 紧凑下拉（原生 `Menu.OpenAsync`，选项按 `doc-schema` 类型顺序列当前项目实际存在的类型与数量）；按真实目录层级展示文件夹与文档（默认展开，文件夹可收起/展开，工具栏最左的侧栏图标可整体折叠/展开左侧列表，拖动分隔条可调宽）；文件节点显示标题与类型并可「打开」原生文件 tab；筛掉当前选中文档时清空选中。
     - 选中内容文档右侧显示该 Markdown 的 H1–H6 完整标题树：按层级缩进、可展开/收起（刷新后保留折叠状态）；点击标题进入原生文件 tab 的源码/文本视角并定位到该标题行（带 `startLine` 走 `Workspace.OpenFile`）；左侧「打开」按钮进入原生 Markdown 渲染预览（走 `Layout.OpenPanel("file:main", { instance })`，不强制源码模式）；用 `StoredPanels` 查询文件页签是否存在并记录本插件最近一次打开模式，连续从「打开」进入不会重建，只有该页签上次处于源码模式时才先 `Layout.ClosePanel` 再重开同一页签复位为预览；需要划词引用时在预览里使用原生「引用」/`⇧⌘L`。未选中时显示提示空态。
     - 实时刷新只轮询当前选中的文档：单击立即重读该文件；文档页签激活且已选中时每秒只读这一个 `.md`，内容未变不重渲染；切走页签或无选中时停止。
-  - **计划**：全部为 Markdown，读取全局 `~/.opencode/plan/*.md`（按 `project` 归属当前工作区过滤）与工作区 `.scratch/**/*.md`，无筛选框、无格式徽标。点击（章节→源码定位行、打开→预览，与文档共用 `openFileInTab`）在右侧显示该 Markdown 的 H1–H6 可折叠标题树；点击标题进入原生文件 tab 的源码/文本视角并定位到该标题行（工作区内计划），点击「打开」按钮进入原生 Markdown 渲染预览（全局 `~/.opencode/plan` 计划因宿主限制只能预览）；选中计划后每秒只读当前计划，点击时立即重读；仅列出当前项目计划，正文结构自由。
+  - **计划**：全部为 Markdown，读取全局 `~/.opencode/plan/*.md`（按 `project` 归属当前工作区过滤）与工作区 `.scratch/**/*.md`，无筛选框、无格式徽标。点击（章节→源码定位行、打开→预览，与文档共用 `openFileInTab`）在右侧显示该 Markdown 的 H1–H6 可折叠标题树；点击标题进入原生文件 tab 的源码/文本视角并定位到该标题行（工作区内计划），点击「打开」按钮进入原生 Markdown 渲染预览（全局 `~/.opencode/plan` 计划因宿主限制只能预览）；右侧详情顶部有「删除」按钮，确认后删除当前计划文件（全局计划与 `.scratch` 计划均校验安全路径），清空选中并立即刷新列表；选中计划后每秒只读当前计划，点击时立即重读；仅列出当前项目计划，正文结构自由。
   - **契约（代码注释标记）**：契约不再存 JSON/Markdown 文件，接口边界写在对应函数/方法的文档注释块中，由 CodeGraph `docstring` 索引扫描；`kind` 有 `inbound` / `outbound` / `job` 三种（`job` 用于内置定时触发入口）：
     ```ts
     /**
@@ -95,7 +95,7 @@ OpenCode 项目工程化脚手架插件：Markdown 文档体系、工程规则�
     - 右侧 `ui.embed` HTML 展示所有字段（缺必填/可选字段分别标注）与关联代码位置（点击打开源码）；任意文本选中后弹出「引用」胶囊，通过 `Composer.AttachQuote` 附加到输入框（source 为 `docs/TECH-DEBT.json#/items/<i>/<字段>`，label 为 `技术债`，成功后清空选区并隐藏胶囊）。
     - 页签直接读取 `docs/TECH-DEBT.json`（`Workspace.ReadFileAsync`；页签激活时每秒轮询整份清单，点击页签或条目立即重读，不监听目录），不扫描源码、不依赖 CodeGraph；`docs/TECH-DEBT.json` 不进入 7 类内容文档列表。
     - 记录规则：AI 故意留下已知上限/简化方案时在 `docs/TECH-DEBT.json` 的 `items` 新增条目（经 `debt` skill 用 `tools.debt.*` 读写，按技术债 schema 校验）；`trigger` 字段写何时必须回来处理。
-  - **统一刷新**：不注册任何文件监听，只有一套按当前页签互斥执行的轮询：文档页签每秒先扫描 `docs/**/*.md` 路径/mtime/size 检查列表变化（新增/删除/改名/修改时重载列表并刷新标题/类型，选中项已不存在时清空选中），无变化时只重读当前选中文档；计划页签用同样方式扫描 `~/.opencode/plan/*.md` 与 `.scratch/**/*.md` 刷新列表与当前选中计划；技术债每秒读整份 `docs/TECH-DEBT.json`；内容未变不重渲染、切走页签跳过；切换文档/计划/技术债页签或点击条目时立即重读。契约页签激活时立即刷新一次，停留在契约页签期间每 30 秒刷新一次，切走即停；契约左侧列表顶部有手动刷新按钮（工具栏不再有全局刷新按钮）。结果只存内存不落盘，数据源用 generation 丢弃过期结果；计划列表在切到计划页签或元数据变化时重载，文档列表在首次加载或元数据变化时重载。
+  - **统一刷新**：不注册任何文件监听，只有一套按当前页签互斥执行的轮询：文档页签每秒先扫描 `docs/**/*.md` 路径/mtime/size 检查列表变化（新增/删除/改名/修改时重载列表并刷新标题/类型，选中项已不存在时清空选中），无变化时只重读当前选中文档；计划页签每秒单飞扫描 `~/.opencode/plan/*.md` 与 `.scratch/**/*.md` 的路径/mtime 刷新列表，元数据变化或强制刷新时重载，选中计划文件不存在时清空选中并移除列表项，无变化时只重读当前选中计划；技术债每秒读整份 `docs/TECH-DEBT.json`；内容未变不重渲染、切走页签跳过；切换文档/计划/技术债页签或点击条目时立即重读。契约页签激活时立即刷新一次，停留在契约页签期间每 30 秒刷新一次，切走即停；契约左侧列表顶部有手动刷新按钮（工具栏不再有全局刷新按钮）。结果只存内存不落盘；文档/技术债/契约用 generation 丢弃过期结果，计划刷新用单飞防重入并在落盘前校验当前目录；计划列表在切到计划页签、聚焦或元数据变化时重载，文档列表在首次加载或元数据变化时重载。
 - `LinkHandler`：消息里的 `docs/**`、`.opencode/plan/**`、`.scratch/**` Markdown 链接直接打开对应原生文件 tab。
 - GUI 插件另提供 `canon_open_doc` 打开项目视图面板定位文档/计划，`canon_open_topology({ component, entry?, function? })` 打开「契约」页签并定位契约条目；`tools.codegraph.explore` 由 server 插件提供（`src/codegraph-tools.js`），不依赖 GUI client MCP。
 - GUI 申请三个 capability：`process`（读 workspace 外的 `~/.opencode/plan` 与 CodeGraph 状态、运行 `sqlite3`/`codegraph sync`/`codegraph explore`）、`server-rpc`（调用服务端 RPC `getState` / `setEnabled` / `setMode` 读写当前项目 Store 状态）与 `embeds`（技术债 / 契约 embed 渲染 `Embeds.CreateAsync` 与 `Embeds.Message` 引用回传）。

@@ -20,11 +20,12 @@ OpenCode 项目工程化脚手架插件（文档体系 + 工程规则强度 + �
   - `skills/`：内置 skills 清单与职责见 `skills/README.md`；内容文档模板在 `skills/project-docs/assets/*.template.md` 与 `skills/domain-modeling/assets/{domain,glossary}.template.md`，计划模板为 `plan-add/assets/plan.template.md`；计划全部为 Markdown。
 
 - 规则：
+  - 插件工具返回结构化 JSON 时必须声明 `output` Schema 并返回 `{ output, content: string }`（`content` 保持展示文本）：Code Mode 使用结构化 `output`，直接调用展示 `content`；仅返回文本的工具不声明 `output`。
   - 规则提示词：`rules/craft.md` 与 `src/instructions.js` fallback 必须同步；三档强度 `none`（仅一行 CodeGraph 工具路由提示）/ `lean`（Ponytail 核心：最小完整改动、Bug fix 三态、技术债写入 `docs/TECH-DEBT.json`）/ `grill`（`lean` + 每轮方案确认 gate，契约对齐并入 gate，`@contract` 细则在 `contract` skill）；`debt` skill 与 `gui/debt-schema.js` 的清单字段约定同步；`codegraph` 工具集（含 `tools.codegraph.explore` 与配置读写工具，全部 pinned）由 server 插件提供并随项目开关注册/卸载，三档提示词都带最小路由提示；技术债清单不得替代校验/错误处理/安全/无障碍/用户明确要求。
   - 不把 IDE/远端能力塞进本插件（那是 `opencode-idea`）。
   - 文档为 Markdown：`gui/doc-schema.js` 只校验 frontmatter `type`/`title`（7 类）；面板右侧只显示 H1–H6 标题树并跳转原生文件，不自定义渲染文档；计划同样只认 Markdown frontmatter `template`/`project` 并显示标题树，无 JSON 计划与 embed 渲染；契约标记解析在 `gui/contract-schema.js`，契约与调用拓扑 CodeGraph 查询在 `gui/codegraph.js`，契约 embed HTML/SVG 渲染在 `gui/contract-render.js`；技术债清单 schema 在 `gui/debt-schema.js`，技术债 embed HTML 渲染在 `gui/debt-render.js`（技术债页签只读 `docs/TECH-DEBT.json`；`tools.debt.*` 负责增删改查）；源码扫描过滤（默认忽略目录 + `.gitignore` 语义 + `codegraph.json` 的 `exclude`）在 `gui/scan-ignore.js`，契约索引过滤与调用拓扑节点过滤共用；调整时同步 schema、渲染器、skill 与文档。
   - 中文优先；不自动 commit/push。
-  - GUI 目前是 Psychoscript CommonJS（`gui/*.js`）；`node` 直接测试需放 `type: commonjs` 临时目录（包根是 `type: module`）。
+  - GUI 目前是 Psychoscript CommonJS（`gui/*.js`）；`node` 直接测试需放 `type: commonjs` 临时目录（包根是 `type: module`）；`task.spawn` 只接受函数（如 `task.spawn(() => fn())` / `task.spawn(async () => {})`），传 Promise 会抛 `task.spawn needs a function` 并中断轮询链。
   - OpenCode 加载 GUI 插件时单文件硬限制 2MiB、单目录 16MiB；不要往 `gui/` 里夹带 vendor 大文件（Mermaid/Markdown 解析器等），预览统一走原生文件 tab，视为失败。
   - 校验：`opencode plugin list` 确认本地插件被识别。
   - 来源：规则提示词与 `review`/`audit`/`debt` skill 蒸馏自 DietrichGebert/ponytail（MIT）；模板源自 workaide 文档体系并通用化；grilling 系列 fork 自 mattpocock/skills（MIT）。

@@ -278,7 +278,7 @@ export default {
         await ctx.command.transform((editor) => {
           editor.add({
             name: 'canon',
-            description: '切换规则强度（none/lean/grill，对应 无/精简/确认）或关闭本项目（off）',
+            description: '切换规则强度（off|none|lean|grill，对应 关闭/无/精简/确认）',
             execute: async (input) => {
               const raw = String(input?.prompt?.text || '').trim();
               const parts = raw.toLowerCase().split(/\s+/).filter(Boolean);
@@ -289,14 +289,14 @@ export default {
                   message = 'canon off（本项目已关闭工程脚手架）';
                 } else if (parts.length === 0) {
                   if (!projectState.enabled) {
-                    message = 'canon off（本项目未启用；/canon none|lean|grill 或在项目视图面板点「启用」）';
+                    message = 'canon off（本项目未启用；/canon off|none|lean|grill，对应 关闭/无/精简/确认，或在项目视图面板点「启用」）';
                   } else {
-                    message = `canon ${projectState.mode}（规则强度：${MODE_LABELS[projectState.mode] || MODE_LABELS[DEFAULT_MODE]}）`;
+                    message = `canon ${projectState.mode}（规则强度：${MODE_LABELS[projectState.mode] || MODE_LABELS[DEFAULT_MODE]}；/canon off|none|lean|grill，对应 关闭/无/精简/确认）`;
                   }
                 } else {
                   const mode = normalizeMode(raw);
                   if (!mode) {
-                    message = '用法：/canon none|lean|grill 或 /canon off';
+                    message = '用法：/canon off|none|lean|grill（off=关闭，none=无，lean=精简，grill=确认）';
                   } else {
                     await updateProjectState({ enabled: true, mode });
                     message = `canon ${mode}（规则强度：${MODE_LABELS[mode]}）`;

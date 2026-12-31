@@ -12,6 +12,33 @@ function planDirectory() {
     return path.join(homedir(), '.opencode', 'plan');
 }
 
+const planListOutput = {
+    type: 'array',
+    items: {
+        type: 'object',
+        properties: {
+            name: { type: 'string' },
+            path: { type: 'string' },
+            title: { type: 'string' },
+            project: { type: 'string' },
+            modified: { type: 'number' },
+            size: { type: 'number' },
+            tasks: {
+                type: 'object',
+                properties: {
+                    todo: { type: 'number' },
+                    doing: { type: 'number' },
+                    done: { type: 'number' },
+                    skipped: { type: 'number' },
+                    total: { type: 'number' },
+                },
+                required: ['todo', 'doing', 'done', 'skipped', 'total'],
+            },
+        },
+        required: ['name', 'path', 'title', 'project', 'modified', 'size', 'tasks'],
+    },
+};
+
 function formatJson(value) {
     return JSON.stringify(value, null, 2);
 }
@@ -130,7 +157,7 @@ function listPlans(root) {
  * module: plan
  * id: plan-tools
  * title: Plan 读写工具
- * response.error.format: 文件名/归属/frontmatter 校验失败抛出含文件名或字段的 Error；成功返回 { content: string }
+ * response.error.format: 文件名/归属/frontmatter 校验失败抛出含文件名或字段的 Error；成功返回 { output, content: string }（list 的 output 为 Plan[]）
  * response.error.branch: 按文件边界/项目归属/frontmatter 校验分支处理，不匹配错误文本做业务分支
  */
 export function registerPlanTools(ctx, root) {
@@ -145,9 +172,11 @@ export function registerPlanTools(ctx, root) {
             name: "list",
             description: "列出 ~/.opencode/plan 下 project 归属当前工作区的 Markdown 计划（name/path/title/project/modified/size/tasks），不列其他项目。",
             input: { type: "object", properties: {}, additionalProperties: false },
+            output: planListOutput,
             options: { namespace: "plan", codemode: { pinned: true } },
             execute: async () => {
-                return { content: formatJson(listPlans(workspace)) };
+                const plans = listPlans(workspace);
+                return { output: plans, content: formatJson(plans) };
             },
         });
 

@@ -103,6 +103,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const Menu = ctx.GetService("Menu");
     let Embeds = null;
     let Composer = null;
+    let Dialog = null;
     try {
         Embeds = ctx.GetService("Embeds");
     } catch {
@@ -113,6 +114,11 @@ module.exports = plugin.defineWindow((ctx) => {
     } catch {
         Composer = null;
     }
+    try {
+        Dialog = ctx.GetService("Dialog");
+    } catch {
+        Dialog = null;
+    }
 
     const changed = ctx.CreateSignal();
     let disposed = false;
@@ -121,10 +127,10 @@ module.exports = plugin.defineWindow((ctx) => {
     let selectedPollTimer = null;
     let selectedPolling = false;
     let docsReloadPending = false;
-    let plansReloadPending = false;
+    let plansRefreshing = false;
     let debtsReloadPending = false;
     let sidebarAnim = 0;
-    const generations = { docs: 0, plans: 0, debts: 0, contracts: 0 };
+    const generations = { docs: 0, debts: 0, contracts: 0 };
 
     const state = {
         tab: TAB_DOCS,
@@ -462,13 +468,10 @@ module.exports = plugin.defineWindow((ctx) => {
         state.plansMetaKey = "";
         state.pending = { query: "", docPath: "", planPath: "", topology: null };
         generations.docs += 1;
-        generations.plans += 1;
         generations.debts += 1;
         generations.contracts += 1;
         docsReloadPending = false;
-        plansReloadPending = false;
         debtsReloadPending = false;
-        stopSelectedPoll();
     }
 
     // ---- unified refresh coordinator ---------------------------------------
@@ -509,18 +512,10 @@ module.exports = plugin.defineWindow((ctx) => {
                 };
             }
         } else if (state.tab === TAB_PLANS) {
-            if (!state.plansLoading) {
+            if (!plansRefreshing) {
                 job = async () => {
-                    let changed = false;
-                    try {
-                        changed = await plansListChanged();
-                    } catch {
-                        changed = false;
-                    }
-                    if (changed) {
-                        loadPlansIfNeeded(true);
-                        return;
-                    }
+                    const changed = await refreshPlans(false);
+                    if (changed) return;
                     const plan = state.selectedPlan ? state.planByPath[state.selectedPlan] : null;
                     if (plan) await reloadPlanFromDisk(plan, true);
                 };
@@ -536,15 +531,13 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         if (!job) return;
         selectedPolling = true;
-        task.spawn(
-            (async function () {
-                try {
-                    await job();
-                } finally {
-                    selectedPolling = false;
-                }
-            })(),
-        );
+        task.spawn(async () => {
+            try {
+                await job();
+            } finally {
+                selectedPolling = false;
+            }
+        });
     }
 
     function startSelectedPoll() {
@@ -596,13 +589,13 @@ module.exports = plugin.defineWindow((ctx) => {
         statePollTimer = task.delay(2, () => {
             statePollTimer = null;
             if (disposed) return;
-            task.spawn((async () => {
+            task.spawn(async () => {
                 try {
                     await syncProjectState();
                 } finally {
                     startStatePoll();
                 }
-            })());
+            });
         });
     }
 
@@ -610,14 +603,13 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!refreshSourceAvailable()) return;
         const tab = state.tab;
         if (tab === TAB_PLANS) {
-            state.plansLoadedFor = null;
-            loadPlansIfNeeded(true);
+            task.spawn(() => refreshPlans(true));
         } else if (tab === TAB_DEBTS) {
             ensureDebtsLoaded(true);
         } else if (tab === TAB_CONTRACTS) {
             state.contractPollTicks = 0;
             state.contractKey = "";
-            task.spawn(refreshContractsNow());
+            task.spawn(() => refreshContractsNow());
         }
     }
 
@@ -1071,14 +1063,21 @@ module.exports = plugin.defineWindow((ctx) => {
         try {
             if (plan.absolute) {
                 const result = await Process.RunAsync({ program: "cat", args: [plan.path], timeout: 8 });
-                if (!result || !result.ok) return false;
+                if (!result || !result.ok) {
+                    if (!disposed && state.directory === directory) task.spawn(() => refreshPlans(true));
+                    return false;
+                }
                 text = String(result.stdout || "");
             } else {
                 const result = await Workspace.ReadFileAsync(plan.path);
-                if (!result || typeof result.text !== "string") return false;
+                if (!result || typeof result.text !== "string") {
+                    if (!disposed && state.directory === directory) task.spawn(() => refreshPlans(true));
+                    return false;
+                }
                 text = result.text;
             }
         } catch {
+            if (!disposed && state.directory === directory) task.spawn(() => refreshPlans(true));
             return false;
         }
         if (disposed || state.directory !== directory) return false;
@@ -1126,9 +1125,8 @@ module.exports = plugin.defineWindow((ctx) => {
         return true;
     }
 
-    async function runPlansLoad(directory, generation, silent) {
-        const token = generation === undefined ? generations.plans : generation;
-        const plans = [];
+    async function scanPlanEntries() {
+        const entries = [];
         let loadError = "";
         let listed = null;
         try {
@@ -1143,9 +1141,7 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch (error) {
             loadError = messageOf(error);
         }
-        const metaPairs = [];
         if (listed && listed.ok) {
-            const current = normalizeProjectPath(directory);
             for (const line of String(listed.stdout || "").split(/\r?\n/)) {
                 if (!line.trim()) continue;
                 const tab = line.indexOf("\t");
@@ -1153,36 +1149,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 const mtime = Number(line.slice(0, tab)) * 1000;
                 const absPath = line.slice(tab + 1).trim();
                 if (!absPath) continue;
-                metaPairs.push(absPath + "|" + mtime);
-                let text = "";
-                try {
-                    const result = await Process.RunAsync({ program: "cat", args: [absPath], timeout: 8 });
-                    if (!result || !result.ok) continue;
-                    text = String(result.stdout || "");
-                } catch {
-                    continue;
-                }
-                const plan = {
-                    id: absPath,
-                    path: absPath,
-                    absolute: true,
-                    title: meta.deriveTitle(absPath, text, meta.parseFrontmatter(text).data, {}),
-                    order: 0,
-                    text: text,
-                    modified: mtime || 0,
-                    size: text.length,
-                    lines: text ? text.split(/\r?\n/).length : 0,
-                    chars: text.length,
-                    linksOut: [],
-                };
-                applyPlanParsed(plan, directory);
-                if (plan.project !== current) continue;
-                plans.push(plan);
+                entries.push({ path: absPath, absolute: true, modified: mtime || 0 });
             }
         } else if (listed && !listed.ok) {
             loadError = (listed.error || listed.stderr || "无法列出计划目录").toString().trim();
         }
-
         try {
             const scratchDir = await Workspace.StatAsync(".scratch");
             if (scratchDir && scratchDir.exists && scratchDir.isDir) {
@@ -1198,29 +1169,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             if (child.name === "node_modules" || child.name === ".git" || String(child.name || "").startsWith(".")) continue;
                             await walkScratch(child.path);
                         } else if (String(child.path || "").endsWith(".md")) {
-                            metaPairs.push(String(child.path) + "|" + (child.modified || 0));
-                            let text = "";
-                            try {
-                                const result = await Workspace.ReadFileAsync(child.path);
-                                if (result && typeof result.text === "string") text = result.text;
-                            } catch {
-                                text = "";
-                            }
-                            const plan = {
-                                id: child.path,
-                                path: child.path,
-                                absolute: false,
-                                title: meta.deriveTitle(child.path, text, meta.parseFrontmatter(text).data, {}),
-                                order: 1,
-                                text,
-                                modified: child.modified || 0,
-                                size: child.size || 0,
-                                lines: text ? text.split(/\r?\n/).length : 0,
-                                chars: text.length,
-                                linksOut: [],
-                            };
-                            applyPlanParsed(plan, directory);
-                            plans.push(plan);
+                            entries.push({ path: child.path, absolute: false, modified: child.modified || 0, size: child.size || 0 });
                         }
                     }
                 };
@@ -1229,51 +1178,101 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch {
             // no .scratch in this workspace
         }
-        plans.sort((a, b) => (b.modified || 0) - (a.modified || 0));
-        const previousByPath = state.planByPath || {};
-        for (let i = 0; i < plans.length; i += 1) {
-            const previous = previousByPath[plans[i].path];
-            if (previous && previous.text === plans[i].text && previous.modified === plans[i].modified) {
-                plans[i] = previous;
-            }
+        return { entries, loadError };
+    }
+
+    async function refreshPlans(force) {
+        const directory = state.directory;
+        if (!directory || state.projectStatus !== "enabled" || plansRefreshing) return false;
+        plansRefreshing = true;
+        const initial = state.plansLoadedFor !== directory;
+        if (initial) {
+            state.plansLoading = true;
+            state.plansError = "";
+            fire();
         }
-        const byPath = {};
-        for (const plan of plans) byPath[plan.path] = plan;
-        if (state.directory !== directory || generations.plans !== token) {
-            if (plansReloadPending && !disposed) {
-                plansReloadPending = false;
-                state.plansLoading = false;
-                loadPlansIfNeeded(true);
+        try {
+            const scanned = await scanPlanEntries();
+            if (disposed || state.directory !== directory) return false;
+            const metaKey = scanned.entries.map((entry) => entry.path + "|" + entry.modified).sort().join("\n");
+            if (!force && !initial && !scanned.loadError && metaKey === state.plansMetaKey) return false;
+            const current = normalizeProjectPath(directory);
+            const plans = [];
+            for (const entry of scanned.entries) {
+                let text = "";
+                try {
+                    if (entry.absolute) {
+                        const result = await Process.RunAsync({ program: "cat", args: [entry.path], timeout: 8 });
+                        if (!result || !result.ok) continue;
+                        text = String(result.stdout || "");
+                    } else {
+                        const result = await Workspace.ReadFileAsync(entry.path);
+                        if (result && typeof result.text === "string") text = result.text;
+                    }
+                } catch {
+                    continue;
+                }
+                if (disposed || state.directory !== directory) return false;
+                const plan = {
+                    id: entry.path,
+                    path: entry.path,
+                    absolute: entry.absolute,
+                    title: meta.deriveTitle(entry.path, text, meta.parseFrontmatter(text).data, {}),
+                    order: entry.absolute ? 0 : 1,
+                    text,
+                    modified: entry.modified,
+                    size: entry.absolute ? text.length : entry.size || 0,
+                    lines: text ? text.split(/\r?\n/).length : 0,
+                    chars: text.length,
+                    linksOut: [],
+                };
+                applyPlanParsed(plan, directory);
+                if (entry.absolute && plan.project !== current) continue;
+                plans.push(plan);
             }
-            return;
-        }
-        const nextError = loadError ? "读取 ~/.opencode/plan 失败：" + loadError + "（需要插件 capabilities 中的 process）" : "";
-        const unchanged =
-            plans.length === state.plans.length &&
-            plans.every((plan, index) => plan === state.plans[index]) &&
-            state.plansError === nextError;
-        if (silent && unchanged) {
+            plans.sort((a, b) => (b.modified || 0) - (a.modified || 0));
+            const previousByPath = state.planByPath || {};
+            for (let i = 0; i < plans.length; i += 1) {
+                const previous = previousByPath[plans[i].path];
+                if (previous && previous.text === plans[i].text && previous.modified === plans[i].modified) {
+                    plans[i] = previous;
+                }
+            }
+            const byPath = {};
+            for (const plan of plans) byPath[plan.path] = plan;
+            const nextError = scanned.loadError ? "读取 ~/.opencode/plan 失败：" + scanned.loadError + "（需要插件 capabilities 中的 process）" : "";
+            const unchanged =
+                plans.length === state.plans.length &&
+                plans.every((plan, index) => plan === state.plans[index]) &&
+                state.plansError === nextError;
+            state.plansMetaKey = metaKey;
             state.plansLoadedFor = directory;
+            state.plansError = nextError;
             state.plansLoading = false;
-            if (plansReloadPending && !disposed) {
-                plansReloadPending = false;
-                loadPlansIfNeeded(true);
+            if (!unchanged) {
+                state.plans = plans;
+                state.planByPath = byPath;
+                if (state.selectedPlan && !byPath[state.selectedPlan]) state.selectedPlan = null;
+                tryPending();
+                fire();
+            } else if (state.selectedPlan && !byPath[state.selectedPlan]) {
+                state.selectedPlan = null;
+                fire();
             }
-            return;
-        }
-        state.plans = plans;
-        state.planByPath = byPath;
-        if (state.selectedPlan && !byPath[state.selectedPlan]) state.selectedPlan = null;
-        metaPairs.sort();
-        state.plansMetaKey = metaPairs.join("\n");
-        state.plansError = nextError;
-        state.plansLoadedFor = directory;
-        state.plansLoading = false;
-        tryPending();
-        fire();
-        if (plansReloadPending && !disposed) {
-            plansReloadPending = false;
-            loadPlansIfNeeded(true);
+            return !unchanged;
+        } catch (error) {
+            if (!disposed && state.directory === directory) {
+                state.plansError = "读取 ~/.opencode/plan 失败：" + messageOf(error);
+                state.plansLoading = false;
+                fire();
+            }
+            return false;
+        } finally {
+            plansRefreshing = false;
+            if (!disposed && state.directory === directory && state.plansLoading) {
+                state.plansLoading = false;
+                fire();
+            }
         }
     }
 
@@ -1289,76 +1288,7 @@ module.exports = plugin.defineWindow((ctx) => {
         state.docsLoading = true;
         state.docsError = "";
         fire();
-        task.spawn(runDocsLoad(dir, token));
-    }
-
-    async function plansListChanged() {
-        if (state.plansLoadedFor !== state.directory) return true;
-        const pairs = [];
-        try {
-            const listed = await Process.RunAsync({
-                program: "sh",
-                args: [
-                    "-c",
-                    'for f in "$HOME"/.opencode/plan/*.md; do [ -f "$f" ] || continue; m=$(stat -f %m "$f" 2>/dev/null || stat -c %Y "$f" 2>/dev/null || echo 0); printf "%s\\t%s\\n" "$m" "$f"; done',
-                ],
-                timeout: 8,
-            });
-            if (listed && listed.ok) {
-                for (const line of String(listed.stdout || "").split(/\r?\n/)) {
-                    if (!line.trim()) continue;
-                    const tab = line.indexOf("\t");
-                    if (tab <= 0) continue;
-                    const mtime = Number(line.slice(0, tab)) * 1000;
-                    const absPath = line.slice(tab + 1).trim();
-                    if (!absPath) continue;
-                    pairs.push(absPath + "|" + mtime);
-                }
-            }
-        } catch {
-            return false;
-        }
-        try {
-            const scratchDir = await Workspace.StatAsync(".scratch");
-            if (scratchDir && scratchDir.exists && scratchDir.isDir) {
-                const walk = async (dir) => {
-                    let children;
-                    try {
-                        children = await Workspace.ListDirAsync(dir);
-                    } catch {
-                        return;
-                    }
-                    for (const child of children || []) {
-                        if (child.isDir) {
-                            if (child.name === "node_modules" || child.name === ".git" || String(child.name || "").startsWith(".")) continue;
-                            await walk(child.path);
-                        } else if (String(child.path || "").endsWith(".md")) {
-                            pairs.push(String(child.path) + "|" + (child.modified || 0));
-                        }
-                    }
-                };
-                await walk(".scratch");
-            }
-        } catch {
-            // no .scratch
-        }
-        pairs.sort();
-        return pairs.join("\n") !== state.plansMetaKey;
-    }
-
-    function loadPlansIfNeeded(force) {
-        const dir = state.directory;
-        if (!dir || state.projectStatus !== "enabled") return;
-        if (state.plansLoading) {
-            if (force) plansReloadPending = true;
-            return;
-        }
-        if (!force && state.plansLoadedFor === dir) return;
-        const token = ++generations.plans;
-        state.plansLoading = true;
-        state.plansError = "";
-        fire();
-        task.spawn(runPlansLoad(dir, token));
+        task.spawn(() => runDocsLoad(dir, token));
     }
 
     function ensureLoaded(directory) {
@@ -1367,7 +1297,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (state.directory !== dir) resetForDirectory(dir);
 
         loadDocsIfNeeded(false);
-        loadPlansIfNeeded(false);
+        if (state.plansLoadedFor !== dir && !plansRefreshing) task.spawn(() => refreshPlans(false));
         if (state.tab === TAB_DEBTS) ensureDebtsLoaded();
     }
 
@@ -1392,7 +1322,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 state.topologyKey = "";
                 state.topologyError = "";
                 fire();
-                task.spawn(loadTopology(found, true));
+                task.spawn(() => loadTopology(found, true));
                 return;
             }
         }
@@ -1484,7 +1414,7 @@ module.exports = plugin.defineWindow((ctx) => {
         state.sessionId = session.id;
         Layout.OpenPanel(PANEL, { sessionId: session.id });
         if (state.projectDir !== session.directory) {
-            task.spawn(loadProjectState(session.directory));
+            task.spawn(() => loadProjectState(session.directory));
         } else if (state.projectStatus === "enabled") {
             ensureLoaded(session.directory);
         }
@@ -1499,7 +1429,7 @@ module.exports = plugin.defineWindow((ctx) => {
             state.pending.topology = request.topology;
             state.tab = TAB_CONTRACTS;
             state.contractPollTicks = 0;
-            if (state.projectStatus === "enabled") task.spawn(refreshContractsNow());
+            if (state.projectStatus === "enabled") task.spawn(() => refreshContractsNow());
         }
         tryPending();
         fire();
@@ -1573,7 +1503,7 @@ module.exports = plugin.defineWindow((ctx) => {
             const directory = String(props.directory || "");
             if (props.sessionId) state.sessionId = props.sessionId;
             if (directory && state.projectDir !== directory) {
-                task.spawn(loadProjectState(directory));
+                task.spawn(() => loadProjectState(directory));
             } else if (directory && state.projectStatus === "enabled") {
                 ensureLoaded(directory);
             }
@@ -1629,13 +1559,13 @@ module.exports = plugin.defineWindow((ctx) => {
         onFocus(props) {
             const directory = String(props.directory || "");
             if (!directory) return;
-            task.spawn((async () => {
+            task.spawn(async () => {
                 await loadProjectState(directory, true);
                 if (disposed || state.projectDir !== directory || state.projectStatus !== "enabled") return;
                 ensureLoaded(directory);
                 await refreshRuleMode();
                 activateTabSurface();
-            })());
+            });
         },
     });
 
@@ -1722,13 +1652,13 @@ module.exports = plugin.defineWindow((ctx) => {
 
     try {
         const routed = Sessions.Routed();
-        if (routed && routed.directory) task.spawn(loadProjectState(routed.directory));
+        if (routed && routed.directory) task.spawn(() => loadProjectState(routed.directory));
     } catch {
         // Routed is optional on older hosts
     }
     try {
         Sessions.RoutedChanged.Connect((session) => {
-            if (session && session.directory && !disposed) task.spawn(loadProjectState(session.directory));
+            if (session && session.directory && !disposed) task.spawn(() => loadProjectState(session.directory));
         });
     } catch {
         // RoutedChanged is optional on older hosts
@@ -1905,37 +1835,35 @@ module.exports = plugin.defineWindow((ctx) => {
         state.codegraphStatusLoading = true;
         state.codegraphStatusError = "";
         fire();
-        task.spawn(
-            (async function () {
-                try {
-                    const directory = state.directory;
-                    const status = await readCodegraphStatusFile();
-                    if (disposed || state.directory !== directory) return;
-                    state.codegraphStatus = status;
-                    if (!status) {
-                        state.codegraphStatusError =
-                            "CodeGraph 尚未初始化。请确认已启用工程脚手架并重载插件，插件会在后台下载并初始化索引。";
-                        scheduleCodegraphPoll();
-                        return;
-                    }
-                    if (status.error) state.codegraphStatusError = status.error;
-                    if (status.status === "ready" && status.dbPath) {
-                        if (state.tab === TAB_CONTRACTS) task.spawn(refreshContractsNow());
-                    } else if (status.status === "provisioning" || status.status === "preparing" || status.status === "initializing") {
-                        scheduleCodegraphPoll();
-                    }
-                } catch (error) {
-                    if (!disposed) {
-                        state.codegraphStatusError = "读取 CodeGraph 状态失败：" + messageOf(error);
-                    }
-                } finally {
-                    if (!disposed) {
-                        state.codegraphStatusLoading = false;
-                        fire();
-                    }
+        task.spawn(async () => {
+            try {
+                const directory = state.directory;
+                const status = await readCodegraphStatusFile();
+                if (disposed || state.directory !== directory) return;
+                state.codegraphStatus = status;
+                if (!status) {
+                    state.codegraphStatusError =
+                        "CodeGraph 尚未初始化。请确认已启用工程脚手架并重载插件，插件会在后台下载并初始化索引。";
+                    scheduleCodegraphPoll();
+                    return;
                 }
-            })(),
-        );
+                if (status.error) state.codegraphStatusError = status.error;
+                if (status.status === "ready" && status.dbPath) {
+                    if (state.tab === TAB_CONTRACTS) task.spawn(() => refreshContractsNow());
+                } else if (status.status === "provisioning" || status.status === "preparing" || status.status === "initializing") {
+                    scheduleCodegraphPoll();
+                }
+            } catch (error) {
+                if (!disposed) {
+                    state.codegraphStatusError = "读取 CodeGraph 状态失败：" + messageOf(error);
+                }
+            } finally {
+                if (!disposed) {
+                    state.codegraphStatusLoading = false;
+                    fire();
+                }
+            }
+        });
         scheduleCodegraphPollUnlessReady();
     }
 
@@ -1991,7 +1919,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (disposed || !refreshSourceAvailable()) return;
         state.contractPollTicks = 0;
         state.contractKey = "";
-        task.spawn(refreshContractsNow());
+        task.spawn(() => refreshContractsNow());
     }
 
     async function refreshContractsNow() {
@@ -2109,7 +2037,7 @@ module.exports = plugin.defineWindow((ctx) => {
         state.topologyError = "";
         closeContractPreview();
         fire();
-        if (state.codegraphStatus && state.codegraphStatus.status === "ready") task.spawn(loadTopology(entry, true));
+        if (state.codegraphStatus && state.codegraphStatus.status === "ready") task.spawn(() => loadTopology(entry, true));
     }
 
     function setContractKindFilter(kind) {
@@ -2338,7 +2266,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!entry) return;
         const status = state.codegraphStatus;
         if (!status || status.status !== "ready") return;
-        if (!state.topologyTree && !state.topologyLoading) task.spawn(loadTopology(entry, false));
+        if (!state.topologyTree && !state.topologyLoading) task.spawn(() => loadTopology(entry, false));
     }
 
     function renderContractDetail(view, entry) {
@@ -2348,7 +2276,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const preview = state.contractPreview;
         const matching = preview.entryRef === entry && preview.graphRef === graph && preview.graphError === graphError;
         if (!matching) {
-            task.spawn(ensureContractPreview(entry));
+            task.spawn(() => ensureContractPreview(entry));
             return loadingState("渲染契约预览…");
         }
         if (preview.error) return emptyState(preview.error);
@@ -2704,7 +2632,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const token = ++generations.debts;
         state.debtLoading = true;
         state.debtError = "";
-        task.spawn(runDebtsLoad(directory, token));
+        task.spawn(() => runDebtsLoad(directory, token));
         fire();
     }
 
@@ -2748,7 +2676,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (state.selectedDebt !== entry.key) closeDebtPreview();
         state.selectedDebt = entry.key;
         fire();
-        task.spawn(ensureDebtPreview(entry));
+        task.spawn(() => ensureDebtPreview(entry));
         ensureDebtsLoaded(true);
     }
 
@@ -2958,7 +2886,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!entry) return emptyState("选择左侧技术债条目查看详情。");
         const preview = state.debtPreview;
         if (preview.entryRef !== entry) {
-            task.spawn(ensureDebtPreview(entry));
+            task.spawn(() => ensureDebtPreview(entry));
             return loadingState("渲染技术债预览…");
         }
         if (preview.error) return emptyState(preview.error);
@@ -3095,7 +3023,7 @@ module.exports = plugin.defineWindow((ctx) => {
         state.tab = TAB_DOCS;
         activateTabSurface();
         fire();
-        task.spawn(reloadDocFromDisk(path, false));
+        task.spawn(() => reloadDocFromDisk(path, false));
     }
 
     function listedDocs() {
@@ -3109,7 +3037,7 @@ module.exports = plugin.defineWindow((ctx) => {
         state.tab = TAB_PLANS;
         activateTabSurface();
         fire();
-        task.spawn(reloadPlanFromDisk(plan, false));
+        task.spawn(() => reloadPlanFromDisk(plan, false));
     }
 
     function renderSplitLayout(view, sidebar, detail) {
@@ -3188,10 +3116,27 @@ module.exports = plugin.defineWindow((ctx) => {
         return roots;
     }
 
-    function renderMarkdownOutline(view, path, headings, emptyText) {
-        if (!headings || !headings.length) return emptyState(emptyText || "没有标题");
+    function renderMarkdownOutline(view, path, headings, emptyText, actions) {
+        if (!headings || !headings.length) {
+            if (!actions) return emptyState(emptyText || "没有标题");
+            return ui.col({ key: "outline-empty-" + path, w: "full", h: "full", minH: 0, grow: 1, px: 8, py: 8, gap: 4 }, [
+                ui.row({ key: "outline-actions-" + path, w: "full", minW: 0, gap: 4, align: "center" }, [
+                    ui.spacer(),
+                    actions,
+                ]),
+                emptyState(emptyText || "没有标题"),
+            ]);
+        }
         const roots = buildHeadingTree(headings);
         const rows = [];
+        if (actions) {
+            rows.push(
+                ui.row({ key: "outline-actions-" + path, w: "full", minW: 0, gap: 4, align: "center", px: 4, py: 2 }, [
+                    ui.spacer(),
+                    actions,
+                ]),
+            );
+        }
         const seen = {};
         function walk(nodes) {
             for (const node of nodes) {
@@ -3359,10 +3304,79 @@ module.exports = plugin.defineWindow((ctx) => {
         return emptyState("选择左侧文档查看标题骨架。");
     }
 
+    function isSafePlanPath(plan) {
+        if (!plan || typeof plan.path !== "string" || !plan.path) return false;
+        const raw = plan.path.replace(/\\/g, "/");
+        if (plan.absolute) {
+            const parts = raw.split("/");
+            const file = parts.pop() || "";
+            const parent = parts.pop() || "";
+            const grand = parts.pop() || "";
+            return grand === ".opencode" && parent === "plan" && /^[^/]+\.md$/i.test(file);
+        }
+        if (!raw.startsWith(".scratch/") || !raw.toLowerCase().endsWith(".md")) return false;
+        return !raw.split("/").some((part) => !part || part === "." || part === "..");
+    }
+
+    async function deleteSelectedPlan(plan) {
+        if (!plan || disposed || !isSafePlanPath(plan) || state.selectedPlan !== plan.path) return;
+        if (!Dialog || typeof Dialog.ConfirmAsync !== "function") {
+            Toast.Info("当前环境不支持删除确认");
+            return;
+        }
+        let confirmed = false;
+        try {
+            confirmed = await Dialog.ConfirmAsync({
+                title: "删除计划",
+                body: "确认删除这个计划？\n" + plan.path + "\n删除后不可恢复。",
+                confirmLabel: "删除",
+                cancelLabel: "取消",
+                destructive: true,
+            });
+        } catch (error) {
+            Toast.Info("打开确认对话框失败：" + messageOf(error));
+            return;
+        }
+        if (!confirmed || disposed || state.selectedPlan !== plan.path) return;
+        const directory = state.directory;
+        try {
+            const result = plan.absolute
+                ? await Process.RunAsync({ program: "rm", args: ["--", plan.path], timeout: 8 })
+                : await Process.RunAsync({ program: "rm", args: ["--", plan.path], cwd: directory, timeout: 8 });
+            if (!result || !result.ok) {
+                throw new Error((result && (result.error || result.stderr)) || "删除失败");
+            }
+        } catch (error) {
+            Toast.Info("删除计划失败：" + messageOf(error));
+            return;
+        }
+        if (disposed || state.directory !== directory) return;
+        if (state.selectedPlan === plan.path) state.selectedPlan = null;
+        state.plans = state.plans.filter((item) => item.path !== plan.path);
+        delete state.planByPath[plan.path];
+        fire();
+        task.spawn(() => refreshPlans(true));
+        Toast.Info("已删除计划：" + plan.path);
+    }
+
     function renderPlansInfo(view) {
         const plan = state.selectedPlan ? state.planByPath[state.selectedPlan] : null;
         if (!plan) return emptyState("选择左侧计划查看标题骨架。");
-        return renderMarkdownOutline(view, plan.path, plan.headings, "该计划没有标题");
+        const action = isSafePlanPath(plan)
+            ? ui.button({
+                  key: "plan-delete",
+                  text: "删除",
+                  label: "删除计划",
+                  help: "删除当前计划文件",
+                  size: "small",
+                  variant: "danger",
+                  shrink: false,
+                  onPress: view.Handler(() => {
+                      task.spawn(() => deleteSelectedPlan(plan));
+                  }),
+              })
+            : null;
+        return renderMarkdownOutline(view, plan.path, plan.headings, "该计划没有标题", action);
     }
 
     function buildDocTree(docs) {

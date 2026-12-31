@@ -10,6 +10,26 @@ const execFileAsync = promisify(execFile);
 const CONFIG_FILE = 'codegraph.json';
 const CONFIG_KEYS = ['extensions', 'includeIgnored', 'exclude', 'include'];
 const CONFIG_PERMISSION = 'canon.codegraph.config';
+const configGetOutput = {
+    type: 'object',
+    properties: {
+        path: { type: 'string' },
+        exists: { type: 'boolean' },
+        config: { type: 'object' },
+    },
+    required: ['path', 'exists', 'config'],
+};
+const configUpdateOutput = {
+    type: 'object',
+    properties: {
+        ok: { type: 'boolean' },
+        path: { type: 'string' },
+        config: { type: 'object' },
+        indexed: { type: 'boolean' },
+        note: { type: 'string' },
+    },
+    required: ['ok', 'path', 'config', 'indexed'],
+};
 
 function errorText(error) {
     if (!error) return '未知错误';
@@ -295,6 +315,7 @@ function addTool(editor, def, root, ctx) {
         name: def.name,
         description: def.description,
         input: def.input,
+        ...(def.output ? { output: def.output } : {}),
         options: {
             namespace: 'codegraph',
             // pinned：常驻 Code Mode catalog，模型每次都能看到路径、签名与描述。
@@ -303,9 +324,14 @@ function addTool(editor, def, root, ctx) {
         },
         execute: async (input, context) => {
             const result = await operate(root, def.action, input || {}, ctx, context);
-            if (result.message) return { content: result.message };
-            if (typeof result.content === 'string') return { content: result.content };
-            return { content: JSON.stringify(result, null, 2) };
+            if (result.message) {
+                return def.output ? { output: result.message, content: result.message } : { content: result.message };
+            }
+            if (typeof result.content === 'string') {
+                return def.output ? { output: result.content, content: result.content } : { content: result.content };
+            }
+            const content = JSON.stringify(result, null, 2);
+            return def.output ? { output: result, content } : { content };
         },
     });
 }
@@ -317,7 +343,7 @@ function addTool(editor, def, root, ctx) {
  * module: codegraph
  * id: codegraph-tools
  * title: CodeGraph 查询与配置工具
- * response.error.format: 未就绪/CLI 失败返回 { content: string } 提示；参数或配置校验失败抛出 Error；权限拒绝由宿主返回 Permission denied
+ * response.error.format: 未就绪/CLI 失败返回 { content: string } 提示；config_get/config_update 成功返回结构化 { output, content: string }；参数或配置校验失败抛出 Error；权限拒绝由宿主返回 Permission denied
  * response.error.branch: 按 status/CLI 失败/校验失败/权限拒绝分支处理，不匹配错误文本做业务分支
  */
 export function registerCodeGraphTools(ctx, root) {
@@ -452,6 +478,7 @@ export function registerCodeGraphTools(ctx, root) {
                     properties: {},
                     additionalProperties: false,
                 },
+                output: configGetOutput,
             },
             root,
             ctx,
@@ -474,6 +501,7 @@ export function registerCodeGraphTools(ctx, root) {
                     required: ['patch'],
                     additionalProperties: false,
                 },
+                output: configUpdateOutput,
             },
             root,
             ctx,
