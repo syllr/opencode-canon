@@ -5,6 +5,8 @@ description: 查看、选择或删除当前项目（~/.opencode/plan 按 project
 
 # 管理 Plan（查看 / 选择 / 删除）
 
+工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.plan' })` 获取签名再调用 `tools.plan.*`。
+
 ## 查看列表
 
 - 用 `tools.plan.list` 列出全局 `~/.opencode/plan/` 下 `project` 等于当前工作区绝对路径的 Markdown 计划，不列其他项目的计划；不要自己扫目录。

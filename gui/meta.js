@@ -163,7 +163,7 @@ function classify(path) {
     if (p.startsWith("docs/L1/roles/")) return { kind: "角色", order: 12 };
     if (p.startsWith("docs/L1/business/")) return { kind: "业务", order: 10 };
     if (p.startsWith("docs/L1/")) return { kind: "业务", order: 10 };
-    if (p.startsWith("docs/L2/flows/")) return { kind: "流程", order: 35 };
+    if (p.startsWith("docs/flows/")) return { kind: "流程", order: 35 };
     if (p.startsWith("docs/L2/architecture/")) return { kind: "架构", order: 20 };
     const domainDoc = /^docs\/L2\/([^/]+)\/(DOMAIN|DATA-MODEL)\.md$/.exec(p);
     if (domainDoc) {

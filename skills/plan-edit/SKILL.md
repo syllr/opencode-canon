@@ -5,6 +5,7 @@ description: 修改当前项目（~/.opencode/plan 按 project 归属）已有 p
 
 # 编辑 Plan
 
+- 工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.plan' })` 获取签名再调用 `tools.plan.*`。
 - 只改全局 `~/.opencode/plan/` 中 `project` 归属当前工作区的 Markdown 计划（`.md`）；文件名/标题匹配不明确时先 `tools.plan.list` 列出候选让用户选，不要猜。
 - 读取用 `tools.plan.read`；整篇写入用 `tools.plan.write`；不要手写 `~/.opencode/plan` 文件。
 - 保留已有正文结构；frontmatter 保留 `template: opencode-canon/plan` 与 `project`；任务状态使用 `- [ ]` 未做、`- [~]` 未完成、`- [x]` 已做、`- [-]` 跳过。需要图时直接写 Mermaid 代码块。

@@ -557,7 +557,7 @@ export function registerContractTools(ctx, root) {
                 additionalProperties: false,
             },
             output: scanOutput,
-            options: { namespace: "contract", codemode: { pinned: true } },
+            options: { namespace: "contract", codemode: true },
             execute: async (input) => {
                 const prepared = await prepareCodeGraph(root);
                 if (prepared.message) return { output: prepared.message, content: prepared.message };
@@ -608,7 +608,7 @@ export function registerContractTools(ctx, root) {
                 additionalProperties: false,
             },
             output: inspectOutput,
-            options: { namespace: "contract", codemode: { pinned: true } },
+            options: { namespace: "contract", codemode: true },
             execute: async (input) => {
                 const rel = normalizeRel(root, input && input.path);
                 const abs = path.join(root, rel);
@@ -685,7 +685,7 @@ export function registerContractTools(ctx, root) {
                 required: ["path", "kind", "component", "module", "id", "title"],
                 additionalProperties: false,
             },
-            options: { namespace: "contract", codemode: { pinned: true } },
+            options: { namespace: "contract", codemode: true },
             execute: async (input) => {
                 const rel = normalizeRel(root, input && input.path);
                 const abs = path.join(root, rel);
@@ -727,7 +727,7 @@ export function registerContractTools(ctx, root) {
                 required: ["path"],
                 additionalProperties: false,
             },
-            options: { namespace: "contract", codemode: { pinned: true } },
+            options: { namespace: "contract", codemode: true },
             execute: async (input) => {
                 const rel = normalizeRel(root, input && input.path);
                 const abs = path.join(root, rel);

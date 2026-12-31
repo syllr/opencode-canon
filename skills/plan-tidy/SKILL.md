@@ -5,7 +5,7 @@ description: 整理当前项目（~/.opencode/plan 按 project 归属）的计�
 
 # 整理 Plan（拆 / 合 / 收尾）
 
-拆、合、删前只给方案（用自然语言说明涉及的 plan 文件、归属、任务变化与影响，不要贴 Markdown 原文），问用户确认边界并结束本轮，等待用户明确确认后再动文件；只动相关文件，不写历史/变更记录。不要用 `question` 工具代替等待。
+拆、合、删前只给方案（用自然语言说明涉及的 plan 文件、归属、任务变化与影响，不要贴 Markdown 原文），问用户确认边界并结束本轮，等待用户明确确认后再动文件；只动相关文件，不写历史/变更记录。不要用 `question` 工具代替等待。工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.plan' })` 获取签名再调用。
 
 - 用 `tools.plan.read` 读取目标计划；拆分/合并后的计划用 `tools.plan.write` 整篇写入；删除用 `tools.plan.remove`；只动确认过的文件。
 - 所有计划位于全局 `~/.opencode/plan/`，只处理 `project` 归属当前工作区的 Markdown 文件；保留 frontmatter `template: opencode-canon/plan` + `project` 与 `- [ ] / - [~] / - [x] / - [-]` 任务标记。

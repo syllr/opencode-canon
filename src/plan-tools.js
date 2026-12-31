@@ -174,7 +174,7 @@ export function registerPlanTools(ctx, root) {
             description: "列出 ~/.opencode/plan 下 project 归属当前工作区的 Markdown 计划（name/path/title/project/modified/size/tasks），不列其他项目。",
             input: { type: "object", properties: {}, additionalProperties: false },
             output: planListOutput,
-            options: { namespace: "plan", codemode: { pinned: true } },
+            options: { namespace: "plan", codemode: true },
             execute: async () => {
                 const plans = listPlans(workspace);
                 return { output: plans, content: formatJson(plans) };
@@ -192,7 +192,7 @@ export function registerPlanTools(ctx, root) {
                 required: ["path"],
                 additionalProperties: false,
             },
-            options: { namespace: "plan", codemode: { pinned: true } },
+            options: { namespace: "plan", codemode: true },
             execute: async (input) => {
                 const name = resolvePlanName(input && input.path);
                 const text = readPlanText(name);
@@ -214,7 +214,7 @@ export function registerPlanTools(ctx, root) {
                 required: ["path", "text"],
                 additionalProperties: false,
             },
-            options: { namespace: "plan", codemode: { pinned: true } },
+            options: { namespace: "plan", codemode: true },
             execute: async (input) => {
                 const name = resolvePlanName(input && input.path);
                 const text = input && input.text;
@@ -244,7 +244,7 @@ export function registerPlanTools(ctx, root) {
                 required: ["path"],
                 additionalProperties: false,
             },
-            options: { namespace: "plan", codemode: { pinned: true } },
+            options: { namespace: "plan", codemode: true },
             execute: async (input) => {
                 const name = resolvePlanName(input && input.path);
                 const text = readPlanText(name);

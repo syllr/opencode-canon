@@ -1,12 +1,105 @@
 // Builds the injected scaffold rules for the active rule strength from rules/craft.md.
 
 import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_MODE, normalizeMode } from './mode.js';
 
 const RULES_PATH = fileURLToPath(new URL('../rules/craft.md', import.meta.url));
-const CODEGRAPH_HINT =
-  '- CodeGraph 代码探索：代码结构、调用流程、修改前影响范围等问题，优先在 `execute` 里调用 `tools.codegraph.explore`；工具不可用或未就绪时立即回退 Read/Grep/Glob，不阻塞任务；返回的源码视为已读，不要再用 grep 重复校验；配置、文档等非代码内容照常用普通工具。';
+
+const PLAIN_ROUTING_HINT = [
+  '- 工具路由（plain Code Mode）：读文件用内置 `read`（offset/limit），不要用 shell `sed -n`/`cat`/`head` 读源码；搜索用内置 `grep`，枚举用内置 `glob`；编辑优先内置 `edit`/`write`（GPT 用 `patch`）；结构化解析/匹配、批量替换、文件枚举等外部 CLI 走 shell，`-l`/计数/管道/远程也走 shell。',
+  '- 代码结构/调用链/影响范围用 `execute` 里的 `tools.codegraph.*`（见 `codegraph` skill；返回源码视为已读）；未在 catalog 的工具在 `execute` 里先 `search`。多步/批量/循环条件用 `execute` 编排 `tools.*`，单步直接调工具。',
+  '- 控制输出：先 `-l`/计数再按行段读，禁止无上限 grep/cat；用 `--max-columns`、`-m`、`head`、`offset/limit` 限制结果。',
+].join('\n');
+
+const DIRECT_ROUTING_HINT = [
+  '- 工具路由（直接工具）：只用当前可用的直接文件/搜索/编辑工具；不要调用当前工具列表中不存在的工具。',
+  '- 控制输出：先 `-l`/计数再按行段读，禁止无上限 grep/cat；用 `--max-columns`、`-m`、`head`、`offset/limit` 限制结果。',
+].join('\n');
+
+const FULL_CODE_MODE_ROUTING_HINT = [
+  '- 工具路由（full Code Mode）：`glob`/`grep` 被官方隐藏；内置文件工具在 `execute` 里用 `tools.read`/`tools.write`/`tools.edit`（GPT 用 `tools.patch`）/`tools.shell`，外部 CLI 也通过 `tools.shell` 调用。',
+  '- 搜索/枚举走 `tools.shell`（优先下方 CLI；未提示用系统命令），不要调用 `grep`/`glob`；代码结构/调用链/影响范围用 `tools.codegraph.*`（见 `codegraph` skill；返回源码视为已读）；未在 catalog 的工具先 `search`；多步/批量/循环条件用 `execute` 编排 `tools.*`。',
+  '- 控制输出：先 `-l`/计数再按行段读，禁止无上限 grep/cat；用 `--max-columns`、`-m`、`head`、`tools.read` offset/limit。',
+].join('\n');
+
+function executableNames(name, env) {
+  if (process.platform !== 'win32') return [name];
+  const exts = String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .map((ext) => ext.trim())
+    .filter(Boolean);
+  return exts.map((ext) => name + ext.toLowerCase());
+}
+
+function findExecutable(dirs, names, env) {
+  for (const name of names) {
+    const candidates = executableNames(name, env);
+    for (const dir of dirs) {
+      for (const candidate of candidates) {
+        const file = path.join(dir, candidate);
+        try {
+          fs.accessSync(file, process.platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+          if (fs.statSync(file).isFile()) return name;
+        } catch {
+          // keep scanning PATH
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function detectCliTools(env = process.env) {
+  const dirs = String(env?.PATH || '').split(path.delimiter).filter(Boolean);
+  return {
+    astGrep: Boolean(findExecutable(dirs, ['ast-grep'], env)),
+    yq: Boolean(findExecutable(dirs, ['yq'], env)),
+    jq: Boolean(findExecutable(dirs, ['jq'], env)),
+    rg: Boolean(findExecutable(dirs, ['rg'], env)),
+    sd: Boolean(findExecutable(dirs, ['sd'], env)),
+    fd: findExecutable(dirs, ['fd', 'fdfind'], env),
+  };
+}
+
+export function renderCliHints(available, options = {}) {
+  if (!available || options.hasShell === false) return '';
+  const structured = [];
+  if (available.astGrep) {
+    const graph = options.directOnly ? '' : '（符号关系/调用链优先 `tools.codegraph.*`）';
+    const capability = options.hasEdit === false ? '结构化匹配' : '结构化匹配/重写';
+    structured.push(`${capability}用 \`ast-grep run -p 'pattern' -l <lang>\`${graph}`);
+  }
+  if (available.yq) structured.push('YAML/XML/TOML 等用 `yq`（必要时 `yq -o=json ... | jq`）');
+  if (available.jq) structured.push('JSON 用 `jq`');
+  const shell = [];
+  if (available.rg)
+    shell.push('`rg` 搜索（`-l`/`-c`/`--max-columns 240`，不用系统 `grep` 递归）');
+  if (available.sd && options.hasEdit !== false)
+    shell.push('`sd` 批量替换（仍优先内置编辑，不用 `sed -i`）');
+  if (available.fd) shell.push(`\`${available.fd}\` 枚举（管道/深度/排除；不用 \`find\`）`);
+  const lines = [];
+  if (structured.length)
+    lines.push(`- ${structured.join('；')}${available.yq || available.jq ? '；不写临时 Python' : ''}。`);
+  if (shell.length) lines.push(`- shell：${shell.join('；')}。`);
+  if (lines.length === 0) return '';
+  return `\n${lines.join('\n')}`;
+}
+
+export function isFullCodeModeTools(tools) {
+  if (!tools || typeof tools !== 'object') return false;
+  return Boolean(tools.execute) && !tools.read && !tools.shell;
+}
+
+function routingBlock(available, options = {}) {
+  const base = options.fullCodeMode
+    ? FULL_CODE_MODE_ROUTING_HINT
+    : options.directOnly
+      ? DIRECT_ROUTING_HINT
+      : PLAIN_ROUTING_HINT;
+  return base + renderCliHints(available, options);
+}
 
 export function filterRulesForMode(body, mode) {
   const effective = normalizeMode(mode) || DEFAULT_MODE;
@@ -31,16 +124,16 @@ export function filterRulesForMode(body, mode) {
   return out.join('\n');
 }
 
-function fallbackInstructions(mode) {
+function fallbackInstructions(mode, available, options = {}) {
   if (mode === 'none') {
-    return `SCAFFOLD MODE ACTIVE — level: none（规则强度：无）\n\n${CODEGRAPH_HINT}`;
+    return `SCAFFOLD MODE ACTIVE — level: none（规则强度：无）\n\n${routingBlock(available, options)}`;
   }
   const lines = [
     `SCAFFOLD MODE ACTIVE — level: ${mode}（规则强度：${mode === 'grill' ? '确认' : '精简'}）`,
     '',
-    '你是懒资深工程师。最好的代码是从未写过的代码。你用最少的新代码完整解决问题。',
+    routingBlock(available, options),
     '',
-    CODEGRAPH_HINT,
+    '你是懒资深工程师。最好的代码是从未写过的代码。你用最少的新代码完整解决问题。',
     '',
     '## 动手前',
     '',
@@ -91,15 +184,15 @@ function fallbackInstructions(mode) {
   return lines.join('\n');
 }
 
-export function getScaffoldInstructions(mode) {
+export function getScaffoldInstructions(mode, available = detectCliTools(), options = {}) {
   const effective = normalizeMode(mode) || DEFAULT_MODE;
   if (effective === 'none') {
-    return `SCAFFOLD MODE ACTIVE — level: none（规则强度：无）\n\n${CODEGRAPH_HINT}`;
+    return `SCAFFOLD MODE ACTIVE — level: none（规则强度：无）\n\n${routingBlock(available, options)}`;
   }
   try {
     const raw = fs.readFileSync(RULES_PATH, 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n?/, '');
-    return `SCAFFOLD MODE ACTIVE — level: ${effective}（规则强度：${effective === 'grill' ? '确认' : '精简'}）\n\n${filterRulesForMode(raw, effective).trim()}`;
+    return `SCAFFOLD MODE ACTIVE — level: ${effective}（规则强度：${effective === 'grill' ? '确认' : '精简'}）\n\n${routingBlock(available, options)}\n\n${filterRulesForMode(raw, effective).trim()}`;
   } catch {
-    return fallbackInstructions(effective);
+    return fallbackInstructions(effective, available, options);
   }
 }

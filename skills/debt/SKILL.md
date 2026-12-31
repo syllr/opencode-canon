@@ -31,7 +31,7 @@ description: 查看/记录/清理 docs/TECH-DEBT.json 技术债清单：读列�
 
 - 必填：`kind`（设计 / 性能 / 可靠性 / 可维护性 / 兼容性 / 安全）、`severity`（高 / 中 / 低）、`title`、`defect`、`consequence`。
 - 可选：`id`、`reason`、`trigger`、`plan`、`codeRefs`（`[{ "path", "line"? }]` 关联代码位置）；`trigger` 写何时必须回来处理。
-- 校验与读写用插件技术债工具 `tools.debt.list` / `add` / `update` / `remove`（写前按技术债 schema 校验）；`docs/TECH-DEBT.json` 不进入 7 类内容文档列表。
+- 校验与读写用插件技术债工具 `tools.debt.list` / `add` / `update` / `remove`（写前按技术债 schema 校验）；工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.debt' })` 获取签名再调用；`docs/TECH-DEBT.json` 不进入 7 类内容文档列表。
 - 不得用技术债条目替代信任边界校验、防止数据丢失的错误处理、安全、无障碍或用户明确要求的东西。
 
 ## 查看（只读）

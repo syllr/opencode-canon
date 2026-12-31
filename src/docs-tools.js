@@ -74,7 +74,7 @@ export function registerDocsTools(ctx, root) {
                 additionalProperties: false,
             },
             output: docsListOutput,
-            options: { namespace: 'docs', codemode: { pinned: true } },
+            options: { namespace: 'docs', codemode: true },
             execute: async (input) => {
                 const wanted = input && typeof input.type === 'string' ? input.type.trim() : '';
                 const docs = [];

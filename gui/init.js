@@ -100,7 +100,6 @@ module.exports = plugin.defineWindow((ctx) => {
     const I18n = ctx.GetService("I18n");
     const Theme = ctx.GetService("Theme");
     const Toast = ctx.GetService("Toast");
-    const Links = ctx.GetService("Links");
     const Menu = ctx.GetService("Menu");
     let Embeds = null;
     let Composer = null;
@@ -2173,20 +2172,6 @@ module.exports = plugin.defineWindow((ctx) => {
         return { query: clean };
     }
 
-    function isDocLink(href) {
-        const raw = stripLinkSuffix(String(href || ""));
-        if (!raw) return false;
-        if (/^(https?:|mailto:|tel:|data:|skill:)/i.test(raw)) return false;
-        const path = decodeUrlPath(raw).replace(/\\/g, "/");
-        if (!path.endsWith(".md")) return false;
-        return (
-            path.includes("/.opencode/plan/") ||
-            path.startsWith("~/.opencode/plan/") ||
-            /(^|\/)docs\//.test(path) ||
-            /(^|\/)\.scratch\//.test(path)
-        );
-    }
-
     // ---- commands / menus / links / tools ---------------------------------
 
     ctx.AddCommand({
@@ -2284,27 +2269,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 await refreshRuleMode();
                 activateTabSurface();
             });
-        },
-    });
-
-    ctx.AddLinkHandler({
-        id: "doc-links",
-        priority: 2,
-        match(link) {
-            return state.projectStatus === "enabled" && isDocLink(link.href);
-        },
-        exists(link) {
-            return state.projectStatus === "enabled" && isDocLink(link.href);
-        },
-        open(link) {
-            const session = link.sessionId ? Sessions.Get(link.sessionId) : Sessions.Routed();
-            if (!session) return;
-            const target = resolveOpenTarget(link.href, session);
-            if (!target) {
-                Links.Open({ href: link.href, base: link.base, sessionId: link.sessionId });
-                return;
-            }
-            openPanel({ sessionId: session.id, docPath: target.docPath, planPath: target.planPath, query: target.query });
         },
     });
 
@@ -4418,6 +4382,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const dirs = Array.from(node.dirs.values()).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
         for (const dir of dirs) {
             const collapsed = !searching && !!state.docTreeCollapsed[dir.path];
+            const displayName = dir.path === "docs/flows" ? "流程" : dir.name;
             out.push(
                 ui.row(
                     {
@@ -4443,7 +4408,7 @@ module.exports = plugin.defineWindow((ctx) => {
                                 py: 6,
                                 px: 4,
                                 role: "button",
-                                label: dir.name + " 目录",
+                                label: displayName + " 目录",
                                 onPress: view.Handler(() => {
                                     state.docTreeCollapsed[dir.path] = !state.docTreeCollapsed[dir.path];
                                     fire();
@@ -4451,7 +4416,7 @@ module.exports = plugin.defineWindow((ctx) => {
                             },
                             [
                                 ui.text(collapsed ? "▸" : "▾", { size: 11, color: "text-weak", shrink: false }),
-                                ui.text(dir.name + "/", { size: 12, weight: "semibold", color: "text-base", truncate: true, shrink: true }),
+                                ui.text(displayName + "/", { size: 12, weight: "semibold", color: "text-base", truncate: true, shrink: true }),
                                 ui.text(String(countTreeDocs(dir)), { size: 10, color: "text-weak", shrink: false }),
                             ],
                         ),

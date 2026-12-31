@@ -161,7 +161,7 @@ export function registerDebtTools(ctx, root) {
             description: '读取当前工作区 docs/TECH-DEBT.json，返回条目与校验问题；文件不存在时返回空列表。',
             input: { type: 'object', properties: {}, additionalProperties: false },
             output: debtListOutput,
-            options: { namespace: 'debt', codemode: { pinned: true } },
+            options: { namespace: 'debt', codemode: true },
             execute: async () => {
                 let doc = null;
                 let parseIssue = '';
@@ -196,7 +196,7 @@ export function registerDebtTools(ctx, root) {
                 required: ['kind', 'severity', 'title', 'defect', 'consequence'],
                 additionalProperties: false,
             },
-            options: { namespace: 'debt', codemode: { pinned: true } },
+            options: { namespace: 'debt', codemode: true },
             execute: async (input) => {
                 const doc = readDoc(root) || emptyDoc();
                 ensureItems(doc);
@@ -229,7 +229,7 @@ export function registerDebtTools(ctx, root) {
                 required: ['id', 'changes'],
                 additionalProperties: false,
             },
-            options: { namespace: 'debt', codemode: { pinned: true } },
+            options: { namespace: 'debt', codemode: true },
             execute: async (input) => {
                 const doc = readDoc(root);
                 if (!doc) throw new Error('找不到 docs/TECH-DEBT.json');
@@ -256,7 +256,7 @@ export function registerDebtTools(ctx, root) {
                 required: ['id'],
                 additionalProperties: false,
             },
-            options: { namespace: 'debt', codemode: { pinned: true } },
+            options: { namespace: 'debt', codemode: true },
             execute: async (input) => {
                 const doc = readDoc(root);
                 if (!doc) throw new Error('找不到 docs/TECH-DEBT.json');

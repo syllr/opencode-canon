@@ -80,7 +80,7 @@ async function requireReady(root) {
             message:
                 'CodeGraph 尚未就绪（' +
                 (status.error || status.status || '未知状态') +
-                '），请稍后重试；也可以先用 Read/Grep/Glob。',
+                '），请稍后重试；也可以先用当前模式可用的文件/搜索工具。',
         };
     }
     return { status };
@@ -318,8 +318,7 @@ function addTool(editor, def, root, ctx) {
         ...(def.output ? { output: def.output } : {}),
         options: {
             namespace: 'codegraph',
-            // pinned：常驻 Code Mode catalog，模型每次都能看到路径、签名与描述。
-            codemode: { pinned: true },
+            codemode: true,
             ...(def.action === 'config_update' ? { permission: CONFIG_PERMISSION } : {}),
         },
         execute: async (input, context) => {
@@ -358,7 +357,7 @@ export function registerCodeGraphTools(ctx, root) {
                 name: 'explore',
                 action: 'explore',
                 description:
-                    '用 CodeGraph 探索代码库：传自然语言问题、符号名或文件路径，一次返回相关符号的逐行源码、调用路径与影响范围。代码结构、调用流程、修改前影响范围等问题优先调用；返回源码视为已读，不要再用 grep/Read 重复验证；配置、文档等非代码内容照常用普通工具。',
+                    '用 CodeGraph 探索代码库：传自然语言问题、符号名或文件路径，一次返回相关符号的逐行源码、调用路径与影响范围。代码结构、调用流程、修改前影响范围等问题优先调用；返回源码视为已读，不要再用文件/文本搜索重复验证；配置、文档等非代码内容照常用普通工具。',
                 input: {
                     type: 'object',
                     properties: {

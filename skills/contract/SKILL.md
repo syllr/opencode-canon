@@ -11,7 +11,7 @@ description: "维护代码里的 @contract 文档注释标记：用 tools.contra
 
 - 新增或修改跨组件边界函数时，在同一次编辑里同步写/改标记：组件对外入口（HTTP route 注册/controller、消费入口等）用 `inbound`；内置定时任务入口用 `job`（定时触发入口）；调用其他组件或外部服务的 client / 远程调用入口用 `outbound`。
 - 只标真正的跨组件边界；内部 helper、第三方/依赖库代码不写。边界消失、重命名或移动时同步删改标记。
-- 工具流：
+- 工具流（工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.contract' })` 获取签名再调用）：
   1. 改动前后用 `tools.contract.inspect({ path, symbol? | line? })` 看目标声明的状态（`contract` / `contract-invalid` / `candidate` / `internal`）、现有 `@contract` 解析问题与跨文件调用线索。
   2. 判断为跨组件边界时用 `tools.contract.set({ path, symbol? | line?, kind, component, module, id, title, target?, responseError?, retryError? })` 写入或更新 `@contract` 段；`inbound`/`job` 用 `responseError`（写 `response.error.*`），`outbound` 用 `retryError`（写 `retry.error.*`）且可带 `target`。工具保留同注释里的说明文字并在写后同步 CodeGraph。
   3. 边界消失时用 `tools.contract.remove({ path, symbol? | line? })` 删除 `@contract` 段。

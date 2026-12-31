@@ -2,7 +2,8 @@
 
 由 `opencode-canon` server 插件通过 `ctx.skill.transform` 注册，随插件版本走。
 
-- `project-docs`：业务、角色、架构、流程、数据模型与文档对齐；business / role / architecture / data-model / flow 模板在 `project-docs/assets/`，domain / glossary 模板在 `domain-modeling/assets/`（接口契约改用代码文档注释 `@contract`，不在 docs 文档中）。
+- `project-docs`：业务、角色、架构、流程、数据模型与文档对齐；business / role / architecture / data-model / flow 模板在 `project-docs/assets/`，domain / glossary 模板在 `domain-modeling/assets/`（接口契约改用代码文档注释 `@contract`，不在 docs 文档中）；合法内容文档清单用 `tools.docs.list`（未在 catalog 时先 search），初始化盘点/旧文档清理用文件枚举列出全部 `docs/**/*.md`。
+- `codegraph`：用 `tools.codegraph.*` 做符号搜索、单符号源码/调用链、调用方/被调用方、修改影响面与 `codegraph.json` 配置查询/更新（未在 catalog 时先 `search({ namespace: 'codegraph' })`）。
 - `contract`：通过 `tools.contract.scan` / `inspect` / `set` / `remove` 维护代码 `@contract` 标记（扫描候选、检查状态、打上或删除 inbound/outbound/job 标签）；契约页签只读 CodeGraph，不维护契约 JSON。
 - `review` / `audit` / `debt`：`review` 审查当前改动、`audit` 全仓审计（固定分组 + 四段式中文报告，只读，不写单测），`debt` 通过 `tools.debt.*` 查看/记录/清理 `docs/TECH-DEBT.json` 技术债清单（字段固定，不写源码注释）。
 - `code-clean`：配置或运行项目自己的 lint/formatter/typecheck 规则。识别语言与已有质量配置后优先复用项目命令；缺配置时先给最小方案、经用户确认后再写配置；不自动安装依赖、不替换已有工具（Go/Java/Python/JS+TS 细则在 `references/`）。

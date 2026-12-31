@@ -11,7 +11,7 @@ import { registerDebtTools } from './debt-tools.js';
 import { registerContractTools } from './contract-tools.js';
 import { registerCodeGraphTools } from './codegraph-tools.js';
 import { DEFAULT_MODE, MODE_LABELS, normalizeMode } from './mode.js';
-import { getScaffoldInstructions } from './instructions.js';
+import { detectCliTools, getScaffoldInstructions, isFullCodeModeTools } from './instructions.js';
 import { normalizeState, readState, writeState } from './project.js';
 import { ScaffoldRpc } from './rpc.js';
 import { ensureCodeGraphWorkspace } from './codegraph.js';
@@ -403,9 +403,20 @@ export default {
     await requestSync();
 
     const addRuleset = (event) => {
-      if (!projectState.enabled) return;
-      const text = getScaffoldInstructions(projectState.mode);
-      if (!text || !Array.isArray(event.system)) return;
+      if (!projectState.enabled || !Array.isArray(event.system)) return;
+      const tools = event.tools && typeof event.tools === 'object' ? event.tools : {};
+      const directOnly = !tools.execute;
+      const text = getScaffoldInstructions(projectState.mode, detectCliTools(), {
+        fullCodeMode: isFullCodeModeTools(tools),
+        directOnly,
+        ...(directOnly
+          ? {
+              hasShell: Boolean(tools.shell),
+              hasEdit: Boolean(tools.edit || tools.write || tools.patch),
+            }
+          : {}),
+      });
+      if (!text) return;
       event.system.push({ type: 'text', text });
     };
     if (typeof ctx.session?.hook === 'function') {
