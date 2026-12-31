@@ -10,6 +10,7 @@ description: 在 opencode-canon 计划模板下为当前项目新建 Markdown pl
 - 写入全局 `~/.opencode/plan/`，靠计划 frontmatter 的 `project` 归属当前项目；不写项目内目录。
 - 文件名用小写英文连字符 slug，如 `login-refactor.md`，不与已有文件冲突。
 - 读写用插件 `tools.plan.*` 工具：创建/整篇写入用 `tools.plan.write`，读取用 `tools.plan.read`，列出用 `tools.plan.list`，删除用 `tools.plan.remove`；不要手写 `~/.opencode/plan` 文件。工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.plan' })` 获取签名再调用。
+- 向用户说明或汇报时，计划路径用 Markdown 超链接（如 `[~/.opencode/plan/login-refactor.md](~/.opencode/plan/login-refactor.md)`），不要用行内代码或纯文本。
 
 ## 格式（Markdown）
 

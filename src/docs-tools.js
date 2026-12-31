@@ -32,7 +32,7 @@ function listDocFiles(root) {
             return;
         }
         for (const entry of entries) {
-            if (entry.name === 'node_modules' || entry.name === '.git') continue;
+            if (entry.name === 'node_modules' || (entry.isDirectory() && entry.name.startsWith('.'))) continue;
             const full = path.join(dir, entry.name);
             if (entry.isDirectory()) {
                 if (path.relative(root, full).replaceAll('\\', '/') === 'docs/L2/assets') continue;
@@ -46,16 +46,6 @@ function listDocFiles(root) {
     return out.sort();
 }
 
-/**
- * @contract
- * kind: inbound
- * component: opencode-canon
- * module: docs
- * id: docs-tools
- * title: docs 文档清单工具
- * response.error.format: 单个文件读取失败跳过该文件；成功返回 { output: Doc[], content: string }
- * response.error.branch: 按路径边界与文件读取失败分支处理，不匹配错误文本做业务分支
- */
 export function registerDocsTools(ctx, root) {
     return ctx.tool.transform((editor) => {
         editor.namespace({

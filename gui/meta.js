@@ -118,11 +118,6 @@ function extractTodos(text) {
     return out;
 }
 
-function countTodos(text) {
-    const items = extractTodos(text);
-    return { done: items.filter((item) => item.done).length, total: items.length };
-}
-
 function extractPlanTasks(text) {
     const out = [];
     const lines = String(text || "").split(/\r?\n/);
@@ -145,15 +140,6 @@ function extractPlanTasks(text) {
         out.push({ line: i, status, marker: ch, prefix: match[1], text: (match[3] || "").trim() });
     }
     return out;
-}
-
-function parseDomainLabels(text) {
-    const labels = {};
-    for (const raw of String(text || "").split(/\r?\n/)) {
-        const match = /^\|\s*([^|（(]+?)\s*[（(]([a-z0-9][a-z0-9-]*)[）)]\s*\|/.exec(raw);
-        if (match) labels[match[2]] = match[1].trim();
-    }
-    return labels;
 }
 
 function classify(path) {
@@ -192,14 +178,7 @@ function basename(path) {
     return name.replace(/\.[^.]+$/, "");
 }
 
-function deriveDomainTitle(domain, suffix, labels) {
-    const key = String(domain || "");
-    const label = labels && labels[key] ? labels[key] : "";
-    if (label && label !== key) return label + " · " + suffix + "（" + key + "）";
-    return key + " · " + suffix;
-}
-
-function deriveTitle(path, text, frontmatter, labels) {
+function deriveTitle(path, text, frontmatter) {
     const fm = frontmatter || {};
     if (typeof fm.title === "string" && fm.title.trim()) return fm.title.trim();
     const p = String(path || "").replace(/\\/g, "/");
@@ -207,8 +186,8 @@ function deriveTitle(path, text, frontmatter, labels) {
     const base = basename(p);
     if (base === "GLOSSARY") return "统一术语";
     if (base === "AGENTS") return "文档规范";
-    if (base === "DOMAIN" && info.domain) return deriveDomainTitle(info.domain, "领域模型", labels);
-    if (base === "DATA-MODEL" && info.domain) return deriveDomainTitle(info.domain, "数据模型", labels);
+    if (base === "DOMAIN" && info.domain) return info.domain + " · 领域模型";
+    if (base === "DATA-MODEL" && info.domain) return info.domain + " · 数据模型";
     if (p.startsWith("docs/L1/roles/")) return "角色 · " + base;
     const heading = meaningfulHeading(text);
     if (heading) return heading;
@@ -220,8 +199,6 @@ module.exports = {
     extractHeadings,
     extractTodos,
     extractPlanTasks,
-    countTodos,
-    parseDomainLabels,
     classify,
     deriveTitle,
     basename,

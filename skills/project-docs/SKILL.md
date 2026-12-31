@@ -28,11 +28,11 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 - 同一类型按主题拆成多篇小文档：例如业务全景、产品能力可各写一篇 `business`；应用架构、数据模型地图可各写一篇 `architecture`；一篇只讲一个主题，不把多个主题塞进大文档。
 - 正文用标题分级、表格、列表与 Mermaid 代码块表达；标题层级清晰（面板右侧按 H1–H6 显示可折叠骨架），不写 JSON，不引用 `assets/` 下的 HTML 图资产。
 - 先读模板和上游已落盘文档，再读相关代码/配置；代码事实带 `File:Line`，无来源不臆造。
-- 不复制其他文档正文；需要关联代码事实时在正文「相关代码」表列出路径（必须存在）。接口契约不在 docs 中维护，改用代码文档注释 `@contract`（见插件 README/契约页）。
+- 不复制其他文档正文；需要关联代码事实时在正文「相关代码」表列出路径（必须存在）。
 - 能力、角色、聚合、数据模型增减时同步相关篇目与 Mermaid 图。
 - 更新时删除下线内容、重复内容和过期占位；不保留「已废弃 / 已迁移」痕迹。
 - 文档内容直接用普通文本文件读写；需要清单时见「文档编辑工具与查看」（合法内容文档用 `tools.docs.list`，初始化盘点/旧文档清理用文件枚举），不自动 commit / push。
-- 向用户确认或汇报文档生成、更新、清理时，用自然语言说明文档类型、路径、主题、改动流程与要点，不贴 Markdown 原文；用户明确确认前不写入。
+- 向用户确认或汇报文档生成、更新、清理时，用自然语言说明文档类型、路径、主题、改动流程与要点，不贴 Markdown 原文；路径用 Markdown 超链接（如 `[docs/flows/data-source-collection.md](docs/flows/data-source-collection.md)`），不要用行内代码或纯文本；用户明确确认前不写入。
 
 ## 分支：业务 L1
 
@@ -77,7 +77,7 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 
 `docs/L2/<域>/DOMAIN.md`、`docs/GLOSSARY.md`、`docs/adr/` 由 `domain-modeling` skill 维护；生成/更新/对齐到领域层时调用该 skill，本 skill 只引用不复制。
 
-业务域地图（`architecture/domain-relations.md`）与数据模型地图（`architecture/data-storage.md`）是手写 `architecture` 文档，不依赖插件派生视图；更新时以各域 `DOMAIN.md` / `DATA-MODEL.md` 为素材保持一致。
+业务域地图（`architecture/domain-relations.md`）与数据模型地图（`architecture/data-storage.md`）是手写 `architecture` 文档，不依赖插件派生视图；业务域地图的域间关系由 `analyze-module-relations` 按代码维护，其余内容与数据模型地图更新时以各域 `DOMAIN.md` / `DATA-MODEL.md` 为素材保持一致。
 
 ## 对齐与初始化（align 流程）
 
@@ -92,7 +92,7 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 
 ## 文档编辑工具与查看
 
-- 合法内容文档清单用 `tools.docs.list`（只返回 frontmatter `type`/`title` 合法的文档，可按 `type` 过滤，返回 path/type/title；工具未在 Code Mode catalog 列出时先在 `execute` 里 `search({ query: 'tools.docs.list' })` 获取签名）；初始化盘点、旧文档处置需要列出全部 `docs/**/*.md`（含空壳、非法 frontmatter、旧布局）时，用当前模式可用的文件枚举（plain 的 `glob` 或 shell 的 `fd`；full Code Mode 的 `tools.shell` 中调 `fd`/系统命令），不要只依赖 `tools.docs.list`；内容读取/修改直接用普通文本文件工具。
+- 合法内容文档清单用 `tools.docs.list`（只返回 frontmatter `type`/`title` 合法的文档，可按 `type` 过滤，返回 path/type/title；工具未在 Code Mode catalog 列出时先在 `execute` 里 `search({ query: 'tools.docs.list' })` 获取签名）；初始化盘点、旧文档处置需要列出全部 `docs/**/*.md`（含空壳、非法 frontmatter、旧布局）时，配合当前模式可用的文件枚举（plain 的 `glob` 或 shell 系统命令；full Code Mode 的 `tools.shell` 中调用系统命令）；`tools.docs.list` 只列合法内容文档；内容读取/修改直接用普通文本文件工具。
 - `docs/TECH-DEBT.json` 独立走技术债 schema 与 `tools.debt.*`（见 `debt` skill），不出现在文档内容清单。
 - 项目视图面板「文档」页签：左侧列出 `.md` 内容文档；选中后右侧显示 H1–H6 可折叠标题骨架，点击标题打开原生文件页签并定位到该行；需要划词引用时在原生 Markdown 渲染预览里使用原生「引用」/`⇧⌘L`。
 - 边界：不写领域模型/GLOSSARY/ADR（`domain-modeling`）、不写子目录 `AGENTS.md`（`agent-guide`；`docs/AGENTS.md` 归本 skill）、不写部署环境参数与测试流程、不自动提交。

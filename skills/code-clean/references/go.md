@@ -17,4 +17,4 @@
 ## 守则
 
 - 不靠 `//nolint` 批量过关；确需豁免时只写具体 linter 和原因。
-- `docs/TECH-DEBT.json` 技术债清单与 `@contract` 由项目专用约定校验，不在这里重复检查。
+- `docs/TECH-DEBT.json` 技术债清单由项目专用约定校验，不在这里重复检查。

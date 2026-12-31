@@ -3,7 +3,7 @@ name: analyze-module-relations
 description: "轻量分析当前工作区同层 DDD 模块关系（依赖 / share / export / contract），并更新 docs/L2/architecture/domain-relations.md 的域间关系；Prisma 数据模型关系仅作参考输出，不写入文档；初始化或更新文档关系时使用。"
 ---
 
-按三步做，只维护业务域地图的域间关系：
+按三步做，只维护业务域地图的域间关系；向用户说明时文件路径用 Markdown 超链接（如 `[docs/L2/architecture/domain-relations.md](docs/L2/architecture/domain-relations.md)`），不要用行内代码或纯文本：
 
 1. 运行确定性提取脚本（脚本在本 skill 目录的 `scripts/extract-relations.mjs`，工作区根作参数）：
    ```sh

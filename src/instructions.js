@@ -8,20 +8,22 @@ import { DEFAULT_MODE, normalizeMode } from './mode.js';
 const RULES_PATH = fileURLToPath(new URL('../rules/craft.md', import.meta.url));
 
 const PLAIN_ROUTING_HINT = [
-  '- 工具路由（plain Code Mode）：读文件用内置 `read`（offset/limit），不要用 shell `sed -n`/`cat`/`head` 读源码；搜索用内置 `grep`，枚举用内置 `glob`；编辑优先内置 `edit`/`write`（GPT 用 `patch`）；结构化解析/匹配、批量替换、文件枚举等外部 CLI 走 shell，`-l`/计数/管道/远程也走 shell。',
-  '- 代码结构/调用链/影响范围用 `execute` 里的 `tools.codegraph.*`（见 `codegraph` skill；返回源码视为已读）；未在 catalog 的工具在 `execute` 里先 `search`。多步/批量/循环条件用 `execute` 编排 `tools.*`，单步直接调工具。',
-  '- 控制输出：先 `-l`/计数再按行段读，禁止无上限 grep/cat；用 `--max-columns`、`-m`、`head`、`offset/limit` 限制结果。',
+  '- 默认工具矩阵（plain Code Mode，按任务类型选择合适的工具）：',
+  '  1. 文本搜索（行号、计数、过滤、排除、正则、管道）：优先 shell `rg`；YAML/XML/TOML 数据解析优先 `yq`，JSON 数据解析优先 `jq`。',
+  '  2. 读源码或文档正文用内置 `read`（offset/limit）；单文件精确小改用 `edit`/`write`（GPT 用 `patch`）；YAML/JSON 数据推荐用 `yq`/`jq` 解析；`execute` 用于插件工具与多步/批量/循环编排，单步直接调工具。',
+  '- 控制输出：先 `-l`/计数再按行段读；用 `--max-columns`、`-m`、`head`、`offset/limit` 限制结果。',
 ].join('\n');
 
 const DIRECT_ROUTING_HINT = [
-  '- 工具路由（直接工具）：只用当前可用的直接文件/搜索/编辑工具；不要调用当前工具列表中不存在的工具。',
-  '- 控制输出：先 `-l`/计数再按行段读，禁止无上限 grep/cat；用 `--max-columns`、`-m`、`head`、`offset/limit` 限制结果。',
+  '- 工具路由（直接工具）：从当前可用的直接文件/搜索/编辑工具中选择，仅在工具列表存在时调用对应工具。',
+  '- 控制输出：先 `-l`/计数再按行段读；用 `--max-columns`、`-m`、`head`、`offset/limit` 限制结果。',
 ].join('\n');
 
 const FULL_CODE_MODE_ROUTING_HINT = [
-  '- 工具路由（full Code Mode）：`glob`/`grep` 被官方隐藏；内置文件工具在 `execute` 里用 `tools.read`/`tools.write`/`tools.edit`（GPT 用 `tools.patch`）/`tools.shell`，外部 CLI 也通过 `tools.shell` 调用。',
-  '- 搜索/枚举走 `tools.shell`（优先下方 CLI；未提示用系统命令），不要调用 `grep`/`glob`；代码结构/调用链/影响范围用 `tools.codegraph.*`（见 `codegraph` skill；返回源码视为已读）；未在 catalog 的工具先 `search`；多步/批量/循环条件用 `execute` 编排 `tools.*`。',
-  '- 控制输出：先 `-l`/计数再按行段读，禁止无上限 grep/cat；用 `--max-columns`、`-m`、`head`、`tools.read` offset/limit。',
+  '- 默认工具矩阵（full Code Mode）：',
+  '  1. `glob`/`grep` 被官方隐藏；内置文件工具在 `execute` 里用 `tools.read`/`tools.write`/`tools.edit`（GPT 用 `tools.patch`）/`tools.shell`。',
+  '  2. 搜索/解析走 `tools.shell`：文本搜索优先 `rg`、YAML/XML/TOML 数据解析优先 `yq`、JSON 数据解析优先 `jq`；未安装对应 CLI 时可用系统命令；多步/批量/循环编排用 `execute`。',
+  '- 控制输出：先 `-l`/计数再按行段读；用 `--max-columns`、`-m`、`head`、`tools.read` offset/limit 限制结果。',
 ].join('\n');
 
 function executableNames(name, env) {
@@ -54,34 +56,21 @@ function findExecutable(dirs, names, env) {
 export function detectCliTools(env = process.env) {
   const dirs = String(env?.PATH || '').split(path.delimiter).filter(Boolean);
   return {
-    astGrep: Boolean(findExecutable(dirs, ['ast-grep'], env)),
     yq: Boolean(findExecutable(dirs, ['yq'], env)),
     jq: Boolean(findExecutable(dirs, ['jq'], env)),
     rg: Boolean(findExecutable(dirs, ['rg'], env)),
-    sd: Boolean(findExecutable(dirs, ['sd'], env)),
-    fd: findExecutable(dirs, ['fd', 'fdfind'], env),
   };
 }
 
 export function renderCliHints(available, options = {}) {
   if (!available || options.hasShell === false) return '';
   const structured = [];
-  if (available.astGrep) {
-    const graph = options.directOnly ? '' : '（符号关系/调用链优先 `tools.codegraph.*`）';
-    const capability = options.hasEdit === false ? '结构化匹配' : '结构化匹配/重写';
-    structured.push(`${capability}用 \`ast-grep run -p 'pattern' -l <lang>\`${graph}`);
-  }
-  if (available.yq) structured.push('YAML/XML/TOML 等用 `yq`（必要时 `yq -o=json ... | jq`）');
-  if (available.jq) structured.push('JSON 用 `jq`');
+  if (available.yq) structured.push(`YAML/XML/TOML 等数据解析用 \`yq\`${available.jq ? '（必要时 `yq -o=json ... | jq`）' : ''}`);
+  if (available.jq) structured.push('JSON 数据解析用 `jq`');
   const shell = [];
-  if (available.rg)
-    shell.push('`rg` 搜索（`-l`/`-c`/`--max-columns 240`，不用系统 `grep` 递归）');
-  if (available.sd && options.hasEdit !== false)
-    shell.push('`sd` 批量替换（仍优先内置编辑，不用 `sed -i`）');
-  if (available.fd) shell.push(`\`${available.fd}\` 枚举（管道/深度/排除；不用 \`find\`）`);
+  if (available.rg) shell.push('`rg` 文本搜索（`-l`/`-c`/`--max-columns 240`）');
   const lines = [];
-  if (structured.length)
-    lines.push(`- ${structured.join('；')}${available.yq || available.jq ? '；不写临时 Python' : ''}。`);
+  if (structured.length) lines.push(`- ${structured.join('；')}。`);
   if (shell.length) lines.push(`- shell：${shell.join('；')}。`);
   if (lines.length === 0) return '';
   return `\n${lines.join('\n')}`;
@@ -176,7 +165,7 @@ function fallbackInstructions(mode, available, options = {}) {
       '- 用户提问、提出顾虑、只回答部分问题、只对某个子项说 ok、提出新要求、改变范围或追加约束，包括同时带问题或顾虑的一行“把 X 改成 Y”请求，都不算确认：只讨论并结束本轮，不动手；之前的确认立即失效，需把新要求并入方案后重新等待确认。',
       '- 方案输出即结束本轮，不得同轮继续编辑文件或运行修改性命令。',
       '- 实现中发现方案需要偏离、扩大范围或改契约，立即停下重新向用户对齐，不能自行决定。',
-      '- 方案里必须单独标出改契约的部分（公共接口/API、命令与工具协议、事件或回调签名、数据结构与字段、文件或配置格式、跨模块共享行为约定、其他调用方或用户依赖的约定），等待确认；`@contract` 标记细则遵循 `contract` skill。',
+      '- 方案里必须单独标出改契约的部分（公共接口/API、命令与工具协议、事件或回调签名、数据结构与字段、文件或配置格式、跨模块共享行为约定、其他调用方或用户依赖的约定），等待确认。',
       '- 动手前先做一轮内联 grilling（方法同 `grilling` skill）：把未定事项当设计树，只问当前 frontier（前提已定、现在就能问的问题），编号并附推荐答案（用户答 yes 即接受推荐）；事实自己查、决策交给用户、不默默假设；等用户回答后重算 frontier，直到所有分支确认，只有明确确认具体方案后才开始实现。',
       '- AI 不得自行切换或覆盖 `/canon` 档位，只认用户显式设置。',
     );

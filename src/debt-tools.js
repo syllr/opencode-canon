@@ -42,7 +42,6 @@ const debtListOutput = {
                         },
                     },
                 },
-                required: ['kind', 'severity', 'title', 'defect', 'consequence'],
             },
         },
         issues: { type: 'array', items: { type: 'string' } },
@@ -75,6 +74,7 @@ function readDoc(root) {
     } catch (error) {
         throw new Error('技术债清单 JSON 解析失败：' + (error && error.message ? error.message : String(error)));
     }
+    if (doc === null) throw new Error('技术债清单根必须是 JSON 对象');
     return doc;
 }
 
@@ -110,6 +110,24 @@ function findIndexById(items, id) {
     return index;
 }
 
+function safeItem(item) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return {};
+    const out = {};
+    for (const key of ['id', ...EDITABLE_FIELDS]) {
+        if (typeof item[key] === 'string') out[key] = item[key];
+    }
+    if (Array.isArray(item.codeRefs)) {
+        out.codeRefs = item.codeRefs
+            .filter((ref) => ref && typeof ref === 'object' && !Array.isArray(ref) && typeof ref.path === 'string')
+            .map((ref) => {
+                const next = { path: ref.path };
+                if (typeof ref.line === 'number') next.line = ref.line;
+                return next;
+            });
+    }
+    return out;
+}
+
 function codeRefsInput() {
     return {
         type: 'array',
@@ -139,16 +157,6 @@ function fieldsInputProperties() {
     };
 }
 
-/**
- * @contract
- * kind: inbound
- * component: opencode-canon
- * module: debt
- * id: debt-tools
- * title: 技术债清单工具
- * response.error.format: schema 校验/id 查找/JSON 解析失败抛出含 pointer 或 id 的 Error；成功返回 { content: string }（list 另返回结构化 output）
- * response.error.branch: 按 schema 校验/条目不存在/JSON 解析分支处理，不匹配错误文本做业务分支
- */
 export function registerDebtTools(ctx, root) {
     return ctx.tool.transform((editor) => {
         editor.namespace({
@@ -163,20 +171,26 @@ export function registerDebtTools(ctx, root) {
             output: debtListOutput,
             options: { namespace: 'debt', codemode: true },
             execute: async () => {
+                const exists = existsSync(debtFile(root));
                 let doc = null;
                 let parseIssue = '';
-                try {
-                    doc = readDoc(root);
-                } catch (error) {
-                    parseIssue = error && error.message ? error.message : String(error);
+                if (exists) {
+                    try {
+                        doc = readDoc(root);
+                    } catch (error) {
+                        parseIssue = error && error.message ? error.message : String(error);
+                    }
                 }
-                const items = doc && Array.isArray(doc.items) ? doc.items : [];
-                const issues = doc ? debtSchema.validateDebtDoc(doc).map((issue) => `${issue.pointer}: ${issue.message}`) : [];
-                if (parseIssue) issues.unshift(parseIssue);
+                const items = doc && Array.isArray(doc.items) ? doc.items.map(safeItem) : [];
+                const issues = [];
+                if (parseIssue) issues.push(parseIssue);
+                else if (exists) {
+                    for (const issue of debtSchema.validateDebtDoc(doc)) issues.push(`${issue.pointer}: ${issue.message}`);
+                }
                 const result = {
                     path: debtSchema.DEBT_PATH,
-                    exists: doc !== null || parseIssue !== '',
-                    title: (doc && doc.title) || '技术债清单',
+                    exists: exists,
+                    title: doc && typeof doc.title === 'string' && doc.title.trim() ? doc.title : '技术债清单',
                     items: items,
                     issues: issues,
                 };
@@ -198,7 +212,8 @@ export function registerDebtTools(ctx, root) {
             },
             options: { namespace: 'debt', codemode: true },
             execute: async (input) => {
-                const doc = readDoc(root) || emptyDoc();
+                const existing = readDoc(root);
+                const doc = existing === null ? emptyDoc() : existing;
                 ensureItems(doc);
                 const item = {};
                 if (input && input.id !== undefined) item.id = input.id;
@@ -232,7 +247,7 @@ export function registerDebtTools(ctx, root) {
             options: { namespace: 'debt', codemode: true },
             execute: async (input) => {
                 const doc = readDoc(root);
-                if (!doc) throw new Error('找不到 docs/TECH-DEBT.json');
+                if (doc === null) throw new Error('找不到 docs/TECH-DEBT.json');
                 ensureItems(doc);
                 const id = String((input && input.id) || '').trim();
                 const index = findIndexById(doc.items, id);
@@ -259,7 +274,7 @@ export function registerDebtTools(ctx, root) {
             options: { namespace: 'debt', codemode: true },
             execute: async (input) => {
                 const doc = readDoc(root);
-                if (!doc) throw new Error('找不到 docs/TECH-DEBT.json');
+                if (doc === null) throw new Error('找不到 docs/TECH-DEBT.json');
                 ensureItems(doc);
                 const id = String((input && input.id) || '').trim();
                 const index = findIndexById(doc.items, id);

@@ -183,11 +183,13 @@ function buildDebtHtml(opts) {
     const docPath = String(entry.docPath || "docs/TECH-DEBT.json");
     const itemIndex = Number.isInteger(entry.itemIndex) ? entry.itemIndex : 0;
     const title = String(entry.title || "未命名技术债");
+    const fallbackPath =
+        typeof entry.filePath === "string" && entry.filePath && entry.filePath !== "未关联代码" ? entry.filePath : "";
     const refs =
         Array.isArray(entry.codeRefs) && entry.codeRefs.length
             ? entry.codeRefs
-            : entry.filePath
-              ? [{ path: entry.filePath, line: Number(entry.line || 0) }]
+            : fallbackPath
+              ? [{ path: fallbackPath, line: Number(entry.line || 0) }]
               : [];
     const badges = [];
     if (entry.kind) badges.push(`<span class="badge">${esc(entry.kind)}</span>`);
@@ -239,7 +241,6 @@ function buildDebtHtml(opts) {
 </head>
 <body data-doc-type="debt">
 ${htmlParts.join("")}
-<div id="toast" class="toast"></div>
 ${scriptHtml(meta)}
 </body>
 </html>`;

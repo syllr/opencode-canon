@@ -8,13 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { registerDocsTools } from './docs-tools.js';
 import { registerPlanTools } from './plan-tools.js';
 import { registerDebtTools } from './debt-tools.js';
-import { registerContractTools } from './contract-tools.js';
-import { registerCodeGraphTools } from './codegraph-tools.js';
 import { DEFAULT_MODE, MODE_LABELS, normalizeMode } from './mode.js';
 import { detectCliTools, getScaffoldInstructions, isFullCodeModeTools } from './instructions.js';
 import { normalizeState, readState, writeState } from './project.js';
 import { ScaffoldRpc } from './rpc.js';
-import { ensureCodeGraphWorkspace } from './codegraph.js';
 import { ensureConstitution } from './constitution.js';
 import { appendPlanGuidance, removePlanGuidance } from './plan-guidance.js';
 
@@ -147,7 +144,6 @@ export default {
     let syncAgain = false;
     let syncRetryTimer = null;
     let syncFailures = 0;
-    let codegraphStarted = false;
     let projectState = await readState(ctx, root);
 
     let stateWriteQueue = Promise.resolve();
@@ -213,28 +209,11 @@ export default {
           const registration = await registerDebtTools(ctx, root);
           if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
         }
-        if (typeof ctx.tool?.transform === 'function') {
-          const registration = await registerContractTools(ctx, root);
-          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
-        }
-        if (typeof ctx.tool?.transform === 'function') {
-          const registration = await registerCodeGraphTools(ctx, root);
-          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
-        }
       } catch (error) {
         featuresOn = false;
         await disposeFeatureRegistrations();
         throw error;
       }
-    }
-
-    function startCodeGraph() {
-      if (codegraphStarted) return;
-      codegraphStarted = true;
-      void ensureCodeGraphWorkspace(root)
-        .catch(() => {
-          codegraphStarted = false;
-        });
     }
 
     async function syncFeatures() {
@@ -245,7 +224,6 @@ export default {
           // constitution write must not block feature registration
         }
         await enableFeatures();
-        startCodeGraph();
       } else if (featuresOn) {
         await disposeFeatureRegistrations();
         featuresOn = false;
@@ -295,7 +273,7 @@ export default {
         await ctx.command.transform((editor) => {
           editor.add({
             name: 'canon',
-            description: '切换规则强度（off|none|lean|grill，对应 关闭/无/精简/确认）',
+            description: '开关工程脚手架并切换/查看规则强度（off 关闭项目；none/lean/grill 启用并设强度；无参数查看）',
             execute: async (input) => {
               const raw = String(input?.prompt?.text || '').trim();
               const parts = raw.toLowerCase().split(/\s+/).filter(Boolean);
@@ -367,32 +345,6 @@ export default {
                 throw error;
               }
             },
-            notifySlowContract: async (input) => {
-              const sessionID = typeof input?.sessionID === 'string' ? input.sessionID.trim() : '';
-              if (!sessionID || typeof ctx.session?.synthetic !== 'function') return { sent: false };
-              const elapsedMs = Math.max(0, Math.round(Number(input?.elapsedMs) || 0));
-              const stage = typeof input?.stage === 'string' && input.stage.trim() ? input.stage.trim() : '契约刷新';
-              const directory = typeof input?.directory === 'string' && input.directory.trim() ? input.directory.trim() : root;
-              const text = [
-                '契约刷新超过 2 秒，已中止本次加载。',
-                `耗时：${elapsedMs}ms；阶段：${stage}`,
-                `项目：${directory}`,
-                '',
-                '请分析契约刷新超过 2 秒的原因：检查项目根目录 codegraph.json 的 exclude/include/includeIgnored/extensions 配置与 CodeGraph 索引范围，找出应排除或调整的目录与配置；先向用户说明原因并给出配置修改方案，得到用户明确同意后，再调用 tools.codegraph.config_update 修改配置并重建索引。不要未经用户同意直接修改配置。',
-              ].join('\n');
-              try {
-                await ctx.session.synthetic({
-                  sessionID,
-                  text,
-                  description: '契约刷新超过 2 秒，请分析 CodeGraph 配置',
-                  metadata: { displayText: '契约刷新超过 2 秒，请分析 CodeGraph 配置' },
-                  resume: true,
-                });
-                return { sent: true };
-              } catch {
-                return { sent: false };
-              }
-            },
           }),
         );
       } catch {
@@ -409,15 +361,10 @@ export default {
       const text = getScaffoldInstructions(projectState.mode, detectCliTools(), {
         fullCodeMode: isFullCodeModeTools(tools),
         directOnly,
-        ...(directOnly
-          ? {
-              hasShell: Boolean(tools.shell),
-              hasEdit: Boolean(tools.edit || tools.write || tools.patch),
-            }
-          : {}),
+        ...(directOnly ? { hasShell: Boolean(tools.shell) } : {}),
       });
       if (!text) return;
-      event.system.push({ type: 'text', text });
+      event.system.splice(1, 0, { type: 'text', text });
     };
     if (typeof ctx.session?.hook === 'function') {
       try {

@@ -1,27 +1,18 @@
-// opencode-canon GUI plugin: Documents / Plans / Contracts side panel for OpenCode Desktop.
+// opencode-canon GUI plugin: Documents / Plans / Materials / Debts side panel for OpenCode Desktop.
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 const meta = require("./meta");
 const docSchema = require("./doc-schema");
-const contractSchema = require("./contract-schema");
-const contractRender = require("./contract-render");
 const debtSchema = require("./debt-schema");
 const debtRender = require("./debt-render");
 const scanIgnore = require("./scan-ignore");
-const codegraph = require("./codegraph");
 
 const PANEL = "docs";
 const TAB_DOCS = "docs";
-const TAB_CONTRACTS = "contracts";
 const TAB_PLANS = "plans";
 const TAB_MATERIALS = "materials";
 const TAB_DEBTS = "debts";
-const SOURCE_DOCS = "docs";
-const SOURCE_PLANS = "plans";
-const SOURCE_CONTRACTS = "contracts";
-const SOURCE_DEBTS = "debts";
-const CODEGRAPH_CONFIG_PATH = "codegraph.json";
 
 const TITLE_STYLE = Object.freeze({
     size: 13,
@@ -122,10 +113,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
     const changed = ctx.CreateSignal();
     let disposed = false;
-    let codegraphPollTimer = null;
-    const codegraphSyncs = new Map();
-    let contractRefreshBusy = null;
-    let contractDetailPollKey = "";
     let selectedPollTimer = null;
     let selectedPolling = false;
     let docsReloadPending = false;
@@ -134,7 +121,7 @@ module.exports = plugin.defineWindow((ctx) => {
     let materialsReloadPending = false;
     let debtsReloadPending = false;
     let sidebarAnim = 0;
-    const generations = { docs: 0, debts: 0, contracts: 0 };
+    const generations = { docs: 0, debts: 0 };
 
     const state = {
         tab: TAB_DOCS,
@@ -159,6 +146,7 @@ module.exports = plugin.defineWindow((ctx) => {
         materialFilter: "all",
         materialExpanded: {},
         materialDirLoading: {},
+        materialExcludedDocs: [],
         selectedMaterial: null,
         materialHeadings: {},
         sidebarCollapsed: false,
@@ -169,34 +157,13 @@ module.exports = plugin.defineWindow((ctx) => {
         fileOpenMode: {},
         splitSize: 280,
         sessionId: "",
-        pending: { query: "", docPath: "", planPath: "", topology: null },
+        pending: { query: "", docPath: "", planPath: "", directory: "" },
         projectDir: "",
         projectStatus: "unknown",
         projectLoading: false,
         projectBusy: false,
         projectError: "",
         ruleMode: "none",
-        codegraphStatus: null,
-        codegraphStatusLoading: false,
-        codegraphStatusError: "",
-        codegraphPollCount: 0,
-        contractKey: "",
-        contractsLoaded: false,
-        contractEntries: [],
-        contractIssues: [],
-        contractLoading: false,
-        contractError: "",
-        contractSyncing: false,
-        contractSyncedFor: null,
-        selectedContract: null,
-        contractKindFilter: "all",
-        contractTreeCollapsed: {},
-        contractAutoLoadedFor: null,
-        contractPreview: { entryRef: null, graphRef: null, graphError: "", embedId: null, loading: false, error: "" },
-        topologyKey: "",
-        topologyTree: null,
-        topologyLoading: false,
-        topologyError: "",
         debts: [],
         debtIssues: [],
         debtLoading: false,
@@ -218,28 +185,6 @@ module.exports = plugin.defineWindow((ctx) => {
         return !!(doc && doc.isContentDoc);
     }
 
-    async function readScanExcludePatterns() {
-        try {
-            const result = await Workspace.ReadFileAsync(CODEGRAPH_CONFIG_PATH);
-            if (result && typeof result.text === "string") return scanIgnore.parseExcludePatterns(result.text);
-        } catch {
-            // no codegraph.json or unreadable
-        }
-        return [];
-    }
-
-    function closeContractPreview() {
-        const current = state.contractPreview;
-        if (current && current.embedId && Embeds && typeof Embeds.Close === "function") {
-            try {
-                Embeds.Close(current.embedId);
-            } catch {
-                // ignore
-            }
-        }
-        state.contractPreview = { entryRef: null, graphRef: null, graphError: "", embedId: null, loading: false, error: "" };
-    }
-
     function closeDebtPreview() {
         const current = state.debtPreview;
         if (current && current.embedId && Embeds && typeof Embeds.Close === "function") {
@@ -255,16 +200,6 @@ module.exports = plugin.defineWindow((ctx) => {
     function handleEmbedMessage(embedId, payload) {
         if (!payload || typeof payload !== "object") return;
         if (payload.type === "doc-debug") return;
-        if (payload.type === "contract-quote") {
-            handleContractQuote(embedId, payload);
-            return;
-        }
-        if (payload.type === "contract-open") {
-            if (!state.contractPreview || embedId !== state.contractPreview.embedId) return;
-            const file = String(payload.filePath || "");
-            if (file) openFileInTab(file, state.sessionId, Number(payload.line || 0));
-            return;
-        }
         if (payload.type === "debt-quote") {
             handleDebtQuote(embedId, payload);
             return;
@@ -287,25 +222,6 @@ module.exports = plugin.defineWindow((ctx) => {
         return composer;
     }
 
-    function handleContractQuote(embedId, payload) {
-        if (!payload || payload.type !== "contract-quote") return;
-        if (!state.contractPreview || embedId !== state.contractPreview.embedId) return;
-        const text = String(payload.text || "").trim();
-        if (!text) return;
-        const composer = getComposerService();
-        if (!composer || typeof composer.AttachQuote !== "function") {
-            Toast.Info("当前没有可用的对话输入框，无法引用");
-            return;
-        }
-        const label = String(payload.label || "契约");
-        const source = String(payload.source || "");
-        try {
-            composer.AttachQuote({ text: text, label: label, source: source, focus: true });
-        } catch (error) {
-            Toast.Info("引用失败：" + messageOf(error));
-        }
-    }
-
     function handleDebtQuote(embedId, payload) {
         if (!payload || payload.type !== "debt-quote") return;
         if (!state.debtPreview || embedId !== state.debtPreview.embedId) return;
@@ -322,48 +238,6 @@ module.exports = plugin.defineWindow((ctx) => {
             composer.AttachQuote({ text: text, label: label, source: source, focus: true });
         } catch (error) {
             Toast.Info("引用失败：" + messageOf(error));
-        }
-    }
-
-    async function ensureContractPreview(entry) {
-        const graph = state.topologyTree;
-        const graphError = state.topologyError || "";
-        const current = state.contractPreview;
-        if (current.entryRef === entry && current.graphRef === graph && current.graphError === graphError && (current.embedId || current.loading)) return;
-        closeContractPreview();
-        state.contractPreview = { entryRef: entry, graphRef: graph, graphError: graphError, embedId: null, loading: true, error: "" };
-        fire();
-        if (!Embeds || typeof Embeds.CreateAsync !== "function" || (typeof Embeds.Available === "function" && !Embeds.Available())) {
-            state.contractPreview = { entryRef: entry, graphRef: graph, graphError: graphError, embedId: null, loading: false, error: "当前环境不支持内嵌契约预览（需要 embeds 能力）" };
-            fire();
-            return;
-        }
-        try {
-            const html = contractRender.buildContractHtml({
-                entry: entry,
-                graph: graph,
-                graphError: graphError,
-                graphLoading: !!state.topologyLoading && !graph,
-            });
-            if (disposed || state.selectedContract !== entry.key || state.contractPreview.entryRef !== entry) return;
-            const embedId = await Embeds.CreateAsync({ html: html, title: entry.node.name || entry.title || "契约" });
-            const still = state.contractPreview;
-            if (disposed || state.selectedContract !== entry.key || still.entryRef !== entry || still.graphRef !== graph || still.graphError !== graphError) {
-                try {
-                    Embeds.Close(embedId);
-                } catch {
-                    // ignore
-                }
-                return;
-            }
-            still.embedId = embedId;
-            still.loading = false;
-            fire();
-        } catch (error) {
-            if (state.selectedContract === entry.key && state.contractPreview.entryRef === entry) {
-                state.contractPreview = { entryRef: entry, graphRef: graph, graphError: graphError, embedId: null, loading: false, error: "渲染契约预览失败：" + messageOf(error) };
-                fire();
-            }
         }
     }
 
@@ -407,29 +281,9 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function resetForDirectory(directory) {
-        closeContractPreview();
         closeDebtPreview();
         state.directory = directory;
         state.outlineCollapsed = {};
-        state.codegraphStatus = null;
-        state.codegraphStatusError = "";
-        state.codegraphPollCount = 0;
-        state.contractKey = "";
-        state.contractsLoaded = false;
-        state.contractEntries = [];
-        state.contractIssues = [];
-        state.contractLoading = false;
-        state.contractError = "";
-        state.contractSyncing = false;
-        state.contractSyncedFor = null;
-        state.selectedContract = null;
-        state.contractKindFilter = "all";
-        state.contractTreeCollapsed = {};
-        state.contractAutoLoadedFor = null;
-        state.topologyKey = "";
-        state.topologyTree = null;
-        state.topologyLoading = false;
-        state.topologyError = "";
         state.debts = [];
         state.debtIssues = [];
         state.debtLoading = false;
@@ -448,6 +302,7 @@ module.exports = plugin.defineWindow((ctx) => {
         state.materialFilter = "all";
         state.materialExpanded = {};
         state.materialDirLoading = {};
+        state.materialExcludedDocs = [];
         state.selectedMaterial = null;
         state.materialHeadings = {};
         state.selectedPlan = null;
@@ -463,15 +318,14 @@ module.exports = plugin.defineWindow((ctx) => {
         state.plansError = "";
         state.plansLoadedFor = null;
         state.plansMetaKey = "";
-        state.pending = { query: "", docPath: "", planPath: "", topology: null };
+        if (state.pending.directory !== directory) {
+            state.pending = { query: "", docPath: "", planPath: "", directory: "" };
+        }
         generations.docs += 1;
         generations.debts += 1;
-        generations.contracts += 1;
         docsReloadPending = false;
         debtsReloadPending = false;
         materialsReloadPending = false;
-        contractRefreshBusy = null;
-        contractDetailPollKey = "";
     }
 
     // ---- unified refresh coordinator ---------------------------------------
@@ -525,10 +379,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 const node = state.selectedMaterial ? state.materialNodes[state.selectedMaterial] : null;
                 if (node && !node.isDir && node.types.includes("md")) await reloadMaterialFromDisk(node.path, true);
             };
-        } else if (state.tab === TAB_CONTRACTS) {
-            if (state.selectedContract && !state.contractLoading && !state.contractSyncing && !state.topologyLoading) {
-                job = () => refreshSelectedContractDetail();
-            }
         } else if (state.tab === TAB_DEBTS) {
             if (!state.debtLoading) job = () => pollDebtsOnce();
         }
@@ -611,12 +461,6 @@ module.exports = plugin.defineWindow((ctx) => {
             if (state.materialLoadedFor !== state.directory && !materialsRefreshing) task.spawn(() => refreshMaterials());
         } else if (tab === TAB_DEBTS) {
             ensureDebtsLoaded(true);
-        } else if (tab === TAB_CONTRACTS) {
-            if (state.contractAutoLoadedFor !== state.directory) {
-                state.contractAutoLoadedFor = state.directory;
-                state.contractKey = "";
-                task.spawn(() => refreshContractsNow());
-            }
         }
     }
 
@@ -630,8 +474,6 @@ module.exports = plugin.defineWindow((ctx) => {
             task.spawn(() => refreshMaterials());
         } else if (tab === TAB_DEBTS) {
             ensureDebtsLoaded(true);
-        } else if (tab === TAB_CONTRACTS) {
-            manualRefreshContracts();
         }
     }
 
@@ -885,8 +727,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 raw.push({ entry, text });
             }
 
-            const labels = {};
-
             const docs = [];
             for (const item of raw) {
                 const path = item.entry.path;
@@ -897,7 +737,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 const isContentDoc = docInfo.ok;
                 const title = isContentDoc
                     ? docInfo.title
-                    : meta.deriveTitle(path, body, parsed.data, labels);
+                    : meta.deriveTitle(path, body, parsed.data);
                 const todosList = meta.extractTodos(body);
                 const linksOut = extractDocLinks(body, path);
                 const offset = parsed.lines || 0;
@@ -1047,7 +887,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const body = parsed.body || text;
         const docInfo = docSchema.parseMarkdownDoc(text);
         const isContentDoc = docInfo.ok;
-        const title = isContentDoc ? docInfo.title : meta.deriveTitle(target, body, parsed.data, {});
+        const title = isContentDoc ? docInfo.title : meta.deriveTitle(target, body, parsed.data);
         const todosList = meta.extractTodos(body);
         const linksOut = extractDocLinks(body, target);
         const offset = parsed.lines || 0;
@@ -1239,7 +1079,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     id: entry.path,
                     path: entry.path,
                     absolute: entry.absolute,
-                    title: meta.deriveTitle(entry.path, text, meta.parseFrontmatter(text).data, {}),
+                    title: meta.deriveTitle(entry.path, text, meta.parseFrontmatter(text).data),
                     order: entry.absolute ? 0 : 1,
                     text,
                     modified: entry.modified,
@@ -1308,7 +1148,7 @@ module.exports = plugin.defineWindow((ctx) => {
     function materialBlacklistDirs() {
         const names = [];
         for (const name of scanIgnore.DEFAULT_IGNORE_DIRS) {
-            if (name === ".git" || name === ".codegraph") continue;
+            if (name === ".git") continue;
             names.push(name);
         }
         for (const name of MATERIAL_EXTRA_IGNORE_DIRS) names.push(name);
@@ -1347,13 +1187,26 @@ module.exports = plugin.defineWindow((ctx) => {
         const dirTests = materialBlacklistDirs()
             .map((name) => "-name " + shellSingleQuote(name))
             .join(" -o ");
-        const skipHidden = "\\( -name '.git' -o -name '.codegraph' \\)";
+        const skipHidden = "\\( -name '.git' \\)";
         const pruneIgnored = `\\( ${skipHidden} -o ${dirTests} -o -exec test -e '{}/.git' ';' \\)`;
         const probePrune = mode === "normal" ? pruneIgnored : skipHidden;
+        const excluded = Array.isArray(options.excludePaths) ? options.excludePaths : [];
+        const excludeLine = excluded.length
+            ? [`        case "$rel" in ${excluded.map((rel) => shellSingleQuote(rel)).join("|")}) continue ;; esac`]
+            : [];
         const lines = [
             'cd "$1" || exit 1',
+            'prefix=${1#./}',
+            'prefix=${prefix%/}',
+            'if [ "$prefix" = "." ]; then prefix=; fi',
             "probe() {",
-            `    find "$1" -mindepth 1 \\( ${probePrune} \\) -prune -o -type f \\( ${fileTests} \\) -print -quit 2>/dev/null | grep -q .`,
+            `    find "$1" -mindepth 1 \\( ${probePrune} \\) -prune -o -type f \\( ${fileTests} \\) -print 2>/dev/null | while IFS= read -r f; do`,
+            "        rel=${f#./}",
+            '        if [ -n "$prefix" ]; then rel="$prefix/$rel"; fi',
+            ...excludeLine,
+            "        printf x",
+            "        break",
+            "    done | grep -q x",
             "}",
         ];
         if (mode === "ignoredRoot") {
@@ -1368,7 +1221,7 @@ module.exports = plugin.defineWindow((ctx) => {
         lines.push(
             "find . -mindepth 1 -maxdepth 1 -type d -print | while IFS= read -r d; do",
             "    base=${d#./}",
-            '    case "$base" in .git|.codegraph) continue ;; esac',
+            '    case "$base" in .git) continue ;; esac',
             "    ignored=0",
             `    for name in ${names}; do if [ "$base" = "$name" ]; then ignored=1; break; fi; done`,
             '    if [ "$ignored" = 0 ] && [ -e "$d/.git" ]; then ignored=1; fi',
@@ -1528,6 +1381,27 @@ module.exports = plugin.defineWindow((ctx) => {
         return !!(fileNode && !fileNode.isDir && materialFileVisible(fileNode));
     }
 
+    async function listContentDocPaths() {
+        const out = [];
+        let entries = [];
+        try {
+            entries = await listDocEntries();
+        } catch {
+            return out;
+        }
+        for (const entry of entries) {
+            let text = "";
+            try {
+                const result = await Workspace.ReadFileAsync(entry.path);
+                if (result && typeof result.text === "string") text = result.text;
+            } catch {
+                continue;
+            }
+            if (docSchema.parseMarkdownDoc(text).ok) out.push(entry.path);
+        }
+        return out;
+    }
+
     async function refreshMaterials() {
         const directory = state.directory;
         if (!directory || state.projectStatus !== "enabled") return false;
@@ -1541,8 +1415,15 @@ module.exports = plugin.defineWindow((ctx) => {
         state.materialError = "";
         fire();
         try {
+            const excludePaths = await listContentDocPaths();
+            if (disposed || state.directory !== directory) return false;
+            if (state.materialFilter !== filter) {
+                materialsReloadPending = true;
+                return false;
+            }
             const mode = filter === "ignored" ? "ignoredRoot" : "normal";
-            const scanned = await scanMaterialDirectory("", { mode: mode, filter: filter });
+            state.materialExcludedDocs = excludePaths;
+            const scanned = await scanMaterialDirectory("", { mode: mode, filter: filter, excludePaths: excludePaths });
             if (disposed || state.directory !== directory) return false;
             if (state.materialFilter !== filter) {
                 materialsReloadPending = true;
@@ -1623,7 +1504,11 @@ module.exports = plugin.defineWindow((ctx) => {
             const insideIgnored = state.materialFilter === "ignored" && (node.blacklisted || node.underIgnored);
             const mode = insideIgnored ? "ignoredInside" : "normal";
             const filter = insideIgnored ? "all" : state.materialFilter;
-            const scanned = await scanMaterialDirectory(dirPath, { mode: mode, filter: filter });
+            const scanned = await scanMaterialDirectory(dirPath, {
+                mode: mode,
+                filter: filter,
+                excludePaths: state.materialExcludedDocs || [],
+            });
             if (disposed || state.directory !== directory) return;
             const nodes = state.materialNodes;
             const target = nodes[dirPath];
@@ -2017,28 +1902,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // ---- selection and opening --------------------------------------------
 
     function tryPending() {
-        if (state.pending.topology && state.contractsLoaded) {
-            const target = state.pending.topology || {};
-            const wantedEntry = String(target.entry || "").trim();
-            const wantedFunction = String(target.function || "").trim();
-            const found = state.contractEntries.find((entry) => {
-                if (entry.component !== target.component) return false;
-                if (wantedEntry && entry.id !== wantedEntry && entry.module !== wantedEntry && entry.title !== wantedEntry) return false;
-                if (wantedFunction && entry.node.name !== wantedFunction && entry.node.qualifiedName !== wantedFunction) return false;
-                return true;
-            });
-            state.pending.topology = null;
-            if (found) {
-                state.selectedContract = found.key;
-                state.tab = TAB_CONTRACTS;
-                state.topologyTree = null;
-                state.topologyKey = "";
-                state.topologyError = "";
-                fire();
-                task.spawn(() => loadTopology(found, true));
-                return;
-            }
-        }
+        if (state.pending.directory && state.pending.directory !== state.directory) return;
         if (state.pending.docPath && state.docsLoadedFor === state.directory) {
             const wanted = String(state.pending.docPath).replace(/\\/g, "/").replace(/^\.\//, "");
             let found = state.docByPath[wanted];
@@ -2131,19 +1995,10 @@ module.exports = plugin.defineWindow((ctx) => {
         } else if (state.projectStatus === "enabled") {
             ensureLoaded(session.directory);
         }
-        state.pending.query = "";
-        state.pending.docPath = "";
-        state.pending.planPath = "";
-        state.pending.topology = null;
+        state.pending = { query: "", docPath: "", planPath: "", directory: session.directory };
         if (request.docPath) state.pending.docPath = request.docPath;
         if (request.planPath) state.pending.planPath = request.planPath;
         if (request.query) state.pending.query = request.query;
-        if (request.topology) {
-            state.pending.topology = request.topology;
-            state.tab = TAB_CONTRACTS;
-            state.contractAutoLoadedFor = state.directory;
-            if (state.projectStatus === "enabled") task.spawn(() => refreshContractsNow());
-        }
         tryPending();
         fire();
     }
@@ -2177,8 +2032,8 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddCommand({
         id: "open",
         title: "项目视图：打开面板",
-        description: "查看项目文档、计划、契约、技术债与拓扑",
-        keywords: "项目视图 docs 文档 计划 plan 架构 契约 contract 技术债 debt 债务 拓扑 topology 图",
+        description: "查看项目文档、计划、资料与技术债",
+        keywords: "项目视图 docs 文档 计划 plan 架构 资料 materials 技术债 debt 债务",
         group: "视图",
         section: "session",
         slash: { name: "docs", arguments: true },
@@ -2192,7 +2047,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddPanel({
         id: PANEL,
         title: "项目视图",
-        description: "文档、计划、资料、契约、技术债与拓扑",
+        description: "文档、计划、资料与技术债",
         icon: "file-document",
         order: 40,
         wide: true,
@@ -2223,21 +2078,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 state.materialFilter,
                 state.materialLoadedFor || "",
                 state.materialLoading ? "1" : "0",
-                state.contractKey,
-                state.contractsLoaded ? "1" : "0",
-                state.contractLoading ? "1" : "0",
-                state.contractError,
-                state.contractKindFilter,
-                String(state.contractEntries.length),
-                state.selectedContract || "",
-                state.contractPreview.embedId || "",
-                state.contractPreview.loading ? "1" : "0",
-                state.contractPreview.error || "",
-                state.topologyKey,
-                state.topologyLoading ? "1" : "0",
-                state.topologyError,
-                state.topologyTree ? "1" : "0",
-                state.contractSyncing ? "1" : "0",
                 state.debtsLoadedFor || "",
                 state.debtLoading ? "1" : "0",
                 state.debtError || "",
@@ -2280,7 +2120,7 @@ module.exports = plugin.defineWindow((ctx) => {
             properties: {
                 path: {
                     type: "string",
-                    description: "工作区相对路径（如 docs/L2/architecture/architecture.md），或 ~/.opencode/plan 下的绝对路径",
+                    description: "docs/ 下的内容文档相对路径（如 docs/L2/architecture/architecture.md），或 ~/.opencode/plan 下的计划路径；也可按文档/计划标题查询",
                 },
             },
             required: ["path"],
@@ -2300,35 +2140,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 query: target.query,
             });
             return { path: raw };
-        },
-    });
-
-    ctx.AddMcpTool({
-        name: "canon_open_topology",
-        description: "在 OpenCode 侧栏的项目视图「契约」页签中打开指定契约条目并定位，同时展示其调用树（Inbound 从入口向内部展开，Outbound 从调用方向外展开到该出口）。",
-        inputSchema: {
-            type: "object",
-            properties: {
-                component: { type: "string", description: "契约组件 id，如 api-server" },
-                entry: { type: "string", description: "可选，契约条目 id / module / title" },
-                function: { type: "string", description: "可选，入口函数名（精确匹配 CodeGraph 符号名）" },
-            },
-            required: ["component"],
-            additionalProperties: false,
-        },
-        call(args, context) {
-            const component = args && typeof args.component === "string" ? args.component.trim() : "";
-            if (!component) throw new Error("缺少 component");
-            const sid = context.targetSessionId || context.sessionId;
-            const session = sid ? Sessions.Get(sid) : Sessions.Routed();
-            if (!session) throw new Error("请先打开一个会话");
-            const target = {
-                component,
-                entry: args && typeof args.entry === "string" ? args.entry.trim() : "",
-                function: args && typeof args.function === "string" ? args.function.trim() : "",
-            };
-            openPanel({ sessionId: session.id, topology: target });
-            return target;
         },
     });
 
@@ -2358,14 +2169,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 // ignore
             }
             statePollTimer = null;
-        }
-        if (codegraphPollTimer != null) {
-            try {
-                task.cancel(codegraphPollTimer);
-            } catch {
-                // ignore
-            }
-            codegraphPollTimer = null;
         }
     });
 
@@ -2437,1039 +2240,6 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch (error) {
             Toast.Info("打开失败：" + messageOf(error));
         }
-    }
-
-    // ---- CodeGraph-backed contracts tab ------------------------------------
-
-    function codegraphInstallDir(binPath) {
-        return dirname(dirname(String(binPath || "")));
-    }
-
-    function codegraphEnv(binPath) {
-        return {
-            CODEGRAPH_INSTALL_DIR: codegraphInstallDir(binPath),
-            CODEGRAPH_NO_DOWNLOAD: "1",
-            CODEGRAPH_TELEMETRY: "0",
-            DO_NOT_TRACK: "1",
-            CODEGRAPH_NO_DAEMON: "1",
-        };
-    }
-
-    async function readCodegraphStatusFor(directory) {
-        if (!directory) return null;
-        try {
-            const script =
-                'root=$(cd "$1" 2>/dev/null && pwd -P) || exit 1; ' +
-                'base=$(basename "$root"); ' +
-                "safe=$(printf %s \"$base\" | sed 's/[^A-Za-z0-9._-]/-/g;s/--*/-/g'); " +
-                '[ -n "$safe" ] || safe=workspace; ' +
-                'hash=$( (printf %s "$root" | shasum -a 256 2>/dev/null || printf %s "$root" | sha256sum 2>/dev/null) | cut -d" " -f1 | cut -c1-16); ' +
-                'cat "$HOME/.opencode/canon/codegraph/projects/${safe}-${hash}/status.json" 2>/dev/null';
-            const result = await Process.RunAsync({
-                program: "sh",
-                args: ["-c", script, "sh", directory],
-                timeout: 6,
-            });
-            if (!result || !result.ok) return null;
-            const text = String(result.stdout || "").trim();
-            if (!text) return null;
-            const parsed = JSON.parse(text);
-            return parsed && typeof parsed === "object" ? parsed : null;
-        } catch {
-            return null;
-        }
-    }
-
-    function readCodegraphStatusFile() {
-        return readCodegraphStatusFor(state.directory);
-    }
-
-    function stopCodegraphPoll() {
-        if (codegraphPollTimer != null) {
-            try {
-                task.cancel(codegraphPollTimer);
-            } catch {
-                // ignore
-            }
-            codegraphPollTimer = null;
-        }
-    }
-
-    function isCodegraphTab() {
-        return state.tab === TAB_CONTRACTS;
-    }
-
-    function scheduleCodegraphPoll() {
-        stopCodegraphPoll();
-        if (disposed || !isCodegraphTab()) return;
-        if (state.codegraphPollCount > 180) return;
-        codegraphPollTimer = task.delay(1, () => {
-            codegraphPollTimer = null;
-            state.codegraphPollCount += 1;
-            if (disposed || !isCodegraphTab()) return;
-            startCodegraphLoad();
-        });
-    }
-
-    function startCodegraphLoad() {
-        if (disposed || state.codegraphStatusLoading) return;
-        stopCodegraphPoll();
-        state.codegraphStatusLoading = true;
-        state.codegraphStatusError = "";
-        fire();
-        task.spawn(async () => {
-            try {
-                const directory = state.directory;
-                const status = await readCodegraphStatusFile();
-                if (disposed || state.directory !== directory) return;
-                state.codegraphStatus = status;
-                if (!status) {
-                    state.codegraphStatusError =
-                        "CodeGraph 尚未初始化。请确认已启用工程脚手架并重载插件，插件会在后台下载并初始化索引。";
-                    scheduleCodegraphPoll();
-                    return;
-                }
-                if (status.error) state.codegraphStatusError = status.error;
-                if (status.status === "ready" && status.dbPath) {
-                    if (state.tab === TAB_CONTRACTS) task.spawn(() => refreshContractsNow());
-                } else if (status.status === "provisioning" || status.status === "preparing" || status.status === "initializing") {
-                    scheduleCodegraphPoll();
-                }
-            } catch (error) {
-                if (!disposed) {
-                    state.codegraphStatusError = "读取 CodeGraph 状态失败：" + messageOf(error);
-                }
-            } finally {
-                if (!disposed) {
-                    state.codegraphStatusLoading = false;
-                    fire();
-                }
-            }
-        });
-        scheduleCodegraphPollUnlessReady();
-    }
-
-    function scheduleCodegraphPollUnlessReady() {
-        const status = state.codegraphStatus;
-        if (!status) {
-            scheduleCodegraphPoll();
-            return;
-        }
-        if (status.status !== "ready") scheduleCodegraphPoll();
-    }
-
-    function syncCodegraphShared(status) {
-        if (!status || status.status !== "ready" || !status.binPath) {
-            return Promise.resolve({ ok: false, error: "CodeGraph 未就绪" });
-        }
-        const directory = state.directory;
-        const key = directory + "\n" + status.binPath;
-        const existing = codegraphSyncs.get(key);
-        if (existing) return existing.promise;
-        const entry = { promise: null };
-        entry.promise = (async () => {
-            try {
-                const result = await Process.RunAsync({
-                    program: status.binPath,
-                    args: ["sync"],
-                    cwd: directory,
-                    env: codegraphEnv(status.binPath),
-                    timeout: 60,
-                });
-                if (!result || !result.ok) {
-                    return { ok: false, error: (result && (result.error || result.stderr)) || "未知错误" };
-                }
-                return { ok: true };
-            } catch (error) {
-                return { ok: false, error: messageOf(error) };
-            }
-        })().finally(() => {
-            if (codegraphSyncs.get(key) === entry) codegraphSyncs.delete(key);
-        });
-        codegraphSyncs.set(key, entry);
-        return entry.promise;
-    }
-
-    async function resolveCodegraphStatus() {
-        const directory = state.directory;
-        let status = state.codegraphStatus && state.codegraphStatus.status === "ready" ? state.codegraphStatus : null;
-        if (!status) {
-            status = await readCodegraphStatusFile();
-            if (disposed || state.directory !== directory) return null;
-            state.codegraphStatus = status;
-        }
-        return status;
-    }
-
-    const CONTRACT_REFRESH_TIMEOUT_MS = 2000;
-
-    function contractTimeoutError(stage, startedAt) {
-        const elapsedMs = Math.max(0, Date.now() - startedAt);
-        const error = new Error(`契约刷新超过 2 秒（阶段：${stage}，耗时 ${elapsedMs}ms）`);
-        error.contractTimeout = true;
-        error.stage = stage;
-        error.elapsedMs = elapsedMs;
-        return error;
-    }
-
-    function waitForDeadline(promise, deadline) {
-        return new Promise((resolve) => {
-            let settled = false;
-            const seconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
-            const timer = task.delay(seconds, () => {
-                if (settled) return;
-                settled = true;
-                resolve({ timedOut: true });
-            });
-            Promise.resolve(promise).then(
-                (value) => {
-                    if (settled) return;
-                    settled = true;
-                    try {
-                        task.cancel(timer);
-                    } catch {
-                        // ignore
-                    }
-                    resolve({ timedOut: false, value: value });
-                },
-                (error) => {
-                    if (settled) return;
-                    settled = true;
-                    try {
-                        task.cancel(timer);
-                    } catch {
-                        // ignore
-                    }
-                    resolve({ timedOut: false, error: error });
-                },
-            );
-        });
-    }
-
-    function manualRefreshContracts() {
-        if (disposed || !refreshSourceAvailable()) return;
-        state.contractKey = "";
-        task.spawn(() => refreshContractsNow());
-    }
-
-    async function refreshContractsNow() {
-        if (disposed || !refreshSourceAvailable()) return;
-        const directory = state.directory;
-        if (contractRefreshBusy && contractRefreshBusy.directory === directory) return;
-        const generation = ++generations.contracts;
-        const refreshToken = { directory: directory, generation: generation };
-        contractRefreshBusy = refreshToken;
-        const startedAt = Date.now();
-        const deadline = startedAt + CONTRACT_REFRESH_TIMEOUT_MS;
-        let stage = "读取 CodeGraph 状态";
-        try {
-            const status = await resolveCodegraphStatus();
-            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
-            if (Date.now() >= deadline) throw contractTimeoutError(stage, startedAt);
-            if (!status || status.status !== "ready" || !status.dbPath) {
-                if (state.tab === TAB_CONTRACTS) startCodegraphLoad();
-                return;
-            }
-            state.contractSyncing = true;
-            state.contractError = "";
-            fire();
-            stage = "同步 CodeGraph 索引";
-            const syncOutcome = await waitForDeadline(syncCodegraphShared(status), deadline);
-            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
-            if (syncOutcome.timedOut) throw contractTimeoutError(stage, startedAt);
-            if (syncOutcome.error) throw syncOutcome.error;
-            const sync = syncOutcome.value;
-            if (!sync.ok) {
-                state.contractSyncing = false;
-                state.contractSyncedFor = null;
-                state.contractError = "CodeGraph 同步失败：" + sync.error;
-                fire();
-                return;
-            }
-            state.contractSyncedFor = directory;
-            state.contractKey = "";
-            stage = "加载契约条目";
-            if (Date.now() >= deadline) throw contractTimeoutError(stage, startedAt);
-            await loadContractEntries(true, generation, { deadline: deadline, startedAt: startedAt });
-            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
-            if (Date.now() >= deadline) throw contractTimeoutError(stage, startedAt);
-            state.contractSyncing = false;
-            fire();
-        } catch (error) {
-            if (!error || !error.contractTimeout) {
-                if (!disposed && state.directory === directory && generations.contracts === generation) {
-                    state.contractSyncing = false;
-                    state.contractLoading = false;
-                    state.contractError = "契约刷新失败：" + messageOf(error);
-                    fire();
-                }
-                return;
-            }
-            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
-            state.contractSyncing = false;
-            state.contractLoading = false;
-            state.contractError = error.message;
-            fire();
-            let sessionID = String(state.sessionId || "").trim();
-            if (!sessionID) {
-                try {
-                    const routed = Sessions.Routed();
-                    if (routed && routed.id) sessionID = String(routed.id);
-                } catch {
-                    // no routed session
-                }
-            }
-            if (sessionID) {
-                try {
-                    await callScaffoldRpc(
-                        "notifySlowContract",
-                        {
-                            sessionID,
-                            directory,
-                            elapsedMs: Math.round(error.elapsedMs || Date.now() - startedAt),
-                            stage: error.stage || stage,
-                        },
-                        directory,
-                    );
-                } catch {
-                    // best effort: the UI error is still shown
-                }
-            }
-        } finally {
-            if (contractRefreshBusy === refreshToken) contractRefreshBusy = null;
-            if (!disposed && state.directory === directory && generations.contracts === generation && state.contractSyncing) {
-                state.contractSyncing = false;
-                fire();
-            }
-        }
-    }
-
-    function contractIssueText(node, issue) {
-        return (node ? node.filePath + ":" + node.startLine + " " + node.name + " " : "") + issue.pointer + ": " + issue.message;
-    }
-
-    async function loadContractEntries(force, generation, options) {
-        const token = generation === undefined ? generations.contracts : generation;
-        const status = state.codegraphStatus;
-        if (!status || status.status !== "ready" || !status.dbPath) return;
-        const key = status.dbPath + ":" + String(status.updatedAt || 0);
-        if (!force && state.contractsLoaded && state.contractKey === key) return;
-        state.contractLoading = true;
-        state.contractError = "";
-        fire();
-        try {
-            let nodes;
-            const queryPromise = codegraph.queryContractNodes(Process, status.dbPath);
-            if (options && options.deadline) {
-                const queryOutcome = await waitForDeadline(queryPromise, options.deadline);
-                if (generations.contracts !== token || state.codegraphStatus !== status) return;
-                if (queryOutcome.timedOut) throw contractTimeoutError("加载契约条目", options.startedAt);
-                if (queryOutcome.error) throw queryOutcome.error;
-                nodes = queryOutcome.value;
-            } else {
-                nodes = await queryPromise;
-            }
-            if (generations.contracts !== token || state.codegraphStatus !== status) return;
-            if (options && options.deadline && Date.now() >= options.deadline) {
-                throw contractTimeoutError("加载契约条目", options.startedAt);
-            }
-            const entries = [];
-            const issues = [];
-            const seen = new Map();
-            const exclude = await readScanExcludePatterns();
-            if (options && options.deadline && Date.now() >= options.deadline) {
-                throw contractTimeoutError("加载契约条目", options.startedAt);
-            }
-            for (const node of nodes) {
-                if (scanIgnore.isContractIgnored(node.filePath, exclude)) continue;
-                const parsed = contractSchema.parseContractDoc(node.docstring);
-                if (parsed.issues.length) {
-                    for (const issue of parsed.issues) issues.push(contractIssueText(node, issue));
-                }
-                if (!parsed.entry) continue;
-                const keyValue = contractSchema.contractKey(parsed.entry);
-                if (seen.has(keyValue)) {
-                    issues.push(contractIssueText(node, { pointer: "id", message: "重复的契约条目：" + keyValue }));
-                    continue;
-                }
-                const entry = { ...parsed.entry, key: keyValue, node: node };
-                seen.set(keyValue, entry);
-                entries.push(entry);
-            }
-            entries.sort((a, b) => {
-                if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
-                if (a.component !== b.component) return a.component < b.component ? -1 : 1;
-                if (a.module !== b.module) return a.module < b.module ? -1 : 1;
-                return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-            });
-            state.contractEntries = entries;
-            state.contractIssues = issues;
-            state.contractKey = key;
-            state.contractsLoaded = true;
-            if (state.selectedContract && !entries.some((entry) => entry.key === state.selectedContract)) {
-                state.selectedContract = null;
-                state.topologyTree = null;
-                state.topologyKey = "";
-                closeContractPreview();
-            } else if (state.selectedContract) {
-                state.topologyKey = "";
-                state.topologyTree = null;
-            }
-            fire();
-            tryPending();
-            if (!state.pending.topology && state.tab === TAB_CONTRACTS) ensureTopologyForSelected();
-        } catch (error) {
-            const timedOut =
-                (error && error.contractTimeout) || (options && options.deadline && Date.now() >= options.deadline);
-            if (timedOut) {
-                throw error && error.contractTimeout ? error : contractTimeoutError("加载契约条目", options.startedAt);
-            }
-            if (generations.contracts === token && state.codegraphStatus === status) {
-                state.contractError = "读取契约标记失败：" + messageOf(error);
-                state.contractsLoaded = false;
-            }
-        } finally {
-            if (generations.contracts === token && state.codegraphStatus === status) {
-                state.contractLoading = false;
-                fire();
-            }
-        }
-    }
-
-    function selectedContractEntry() {
-        if (!state.selectedContract) return null;
-        return state.contractEntries.find((entry) => entry.key === state.selectedContract) || null;
-    }
-
-    function selectContract(key) {
-        const entry = state.contractEntries.find((item) => item.key === key);
-        if (!entry) return;
-        state.selectedContract = entry.key;
-        state.topologyTree = null;
-        state.topologyKey = "";
-        state.topologyError = "";
-        closeContractPreview();
-        fire();
-        if (state.codegraphStatus && state.codegraphStatus.status === "ready") task.spawn(() => loadTopology(entry, true));
-    }
-
-    function setContractKindFilter(kind) {
-        const next = kind === "inbound" || kind === "outbound" || kind === "job" ? kind : "all";
-        if (state.contractKindFilter === next) return;
-        state.contractKindFilter = next;
-        const current = selectedContractEntry();
-        if (current && next !== "all" && current.kind !== next) {
-            state.selectedContract = null;
-            state.topologyTree = null;
-            state.topologyKey = "";
-            state.topologyError = "";
-            closeContractPreview();
-        }
-        fire();
-    }
-
-    const TOPOLOGY_MAX_DEPTH = 8;
-    const TOPOLOGY_MAX_NODES = 200;
-    const TOPOLOGY_MAX_EDGES = 1000;
-    const CALL_NODE_W = 220;
-    const CALL_NODE_H = 54;
-    const CALL_COL_GAP = 22;
-    const CALL_ROW_GAP = 26;
-    const CALL_LAYER_GAP = 46;
-    const CALL_COLS_PER_LAYER = 4;
-    const CALL_GRAPH_PAD = 20;
-
-    function topologyNode(node, dist) {
-        return {
-            id: node.id,
-            name: node.name || "(anonymous)",
-            qualifiedName: node.qualifiedName || node.name || "",
-            kind: node.kind || "",
-            signature: node.signature || "",
-            returnType: node.returnType || "",
-            filePath: node.filePath || "",
-            startLine: node.startLine || 0,
-            contractKind: contractSchema.detectContractKind(node.docstring || ""),
-            dist: dist || 0,
-            displayLayer: 0,
-            x: 0,
-            y: 0,
-            loop: false,
-        };
-    }
-
-    function layoutCallGraph(direction, nodes, edges) {
-        const maxDist = nodes.reduce((max, node) => Math.max(max, node.dist || 0), 0);
-        for (const node of nodes) {
-            node.displayLayer = direction === "inbound" ? node.dist || 0 : maxDist - (node.dist || 0);
-        }
-        const byLayer = new Map();
-        for (const node of nodes) {
-            const layer = node.displayLayer;
-            if (!byLayer.has(layer)) byLayer.set(layer, []);
-            byLayer.get(layer).push(node);
-        }
-        const layers = Array.from(byLayer.keys()).sort((a, b) => a - b);
-        const incoming = new Map();
-        for (const edge of edges) {
-            if (!incoming.has(edge.to)) incoming.set(edge.to, []);
-            incoming.get(edge.to).push(edge.from);
-        }
-        const placedX = new Map();
-        const specs = [];
-        for (const layer of layers) {
-            const list = byLayer.get(layer).slice();
-            const score = new Map();
-            for (const node of list) {
-                const xs = (incoming.get(node.id) || [])
-                    .filter((id) => placedX.has(id))
-                    .map((id) => placedX.get(id));
-                score.set(node.id, xs.length ? xs.reduce((sum, value) => sum + value, 0) / xs.length : Number.MAX_SAFE_INTEGER);
-            }
-            list.sort((a, b) => (score.get(a.id) - score.get(b.id)) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-            const rows = [];
-            for (let index = 0; index < list.length; index += CALL_COLS_PER_LAYER) {
-                rows.push(list.slice(index, index + CALL_COLS_PER_LAYER));
-            }
-            let layerWidth = 0;
-            for (const row of rows) {
-                const rowWidth = row.length * CALL_NODE_W + Math.max(0, row.length - 1) * CALL_COL_GAP;
-                if (rowWidth > layerWidth) layerWidth = rowWidth;
-                for (let index = 0; index < row.length; index += 1) {
-                    placedX.set(row[index].id, index * (CALL_NODE_W + CALL_COL_GAP) + CALL_NODE_W / 2);
-                }
-            }
-            specs.push({ rows, layerWidth });
-        }
-        const maxRowWidth = specs.reduce((max, spec) => Math.max(max, spec.layerWidth), 0);
-        let y = CALL_GRAPH_PAD;
-        for (let specIndex = 0; specIndex < specs.length; specIndex += 1) {
-            const spec = specs[specIndex];
-            const layerOffset = CALL_GRAPH_PAD + (maxRowWidth - spec.layerWidth) / 2;
-            for (let rowIndex = 0; rowIndex < spec.rows.length; rowIndex += 1) {
-                const row = spec.rows[rowIndex];
-                const rowWidth = row.length * CALL_NODE_W + Math.max(0, row.length - 1) * CALL_COL_GAP;
-                const rowOffset = layerOffset + (spec.layerWidth - rowWidth) / 2;
-                const rowY = y + rowIndex * (CALL_NODE_H + CALL_ROW_GAP);
-                for (let index = 0; index < row.length; index += 1) {
-                    row[index].x = rowOffset + index * (CALL_NODE_W + CALL_COL_GAP);
-                    row[index].y = rowY;
-                }
-            }
-            const layerHeight = spec.rows.length * CALL_NODE_H + Math.max(0, spec.rows.length - 1) * CALL_ROW_GAP;
-            y += layerHeight + (specIndex < specs.length - 1 ? CALL_LAYER_GAP : 0);
-        }
-        return { nodes, width: maxRowWidth + CALL_GRAPH_PAD * 2, height: y + CALL_GRAPH_PAD };
-    }
-
-    async function buildTopologyGraph(status, entry, exclude) {
-        const rootNode = entry.node;
-        const direction = entry.kind === "outbound" ? "outbound" : "inbound";
-        const nodes = new Map([[rootNode.id, topologyNode(rootNode, 0)]]);
-        const edges = [];
-        const edgeSeen = new Set();
-        let truncated = false;
-        let frontier = [rootNode.id];
-        const deepest = [];
-        for (let depth = 0; depth < TOPOLOGY_MAX_DEPTH && frontier.length; depth += 1) {
-            const rows =
-                direction === "inbound"
-                    ? await codegraph.queryCallsOut(Process, status.dbPath, frontier)
-                    : await codegraph.queryCallsIn(Process, status.dbPath, frontier);
-            const next = [];
-            const nextSet = new Set();
-            for (const row of rows) {
-                const parentId = direction === "inbound" ? row.fromId : row.toId;
-                const parent = nodes.get(parentId);
-                const childNode = row.node;
-                if (!parent || !childNode || !childNode.id) continue;
-                if (scanIgnore.isContractIgnored(childNode.filePath, exclude)) continue;
-                const fromId = direction === "inbound" ? parentId : childNode.id;
-                const toId = direction === "inbound" ? childNode.id : parentId;
-                if (fromId === toId) {
-                    parent.loop = true;
-                    continue;
-                }
-                let child = nodes.get(childNode.id);
-                let created = false;
-                if (!child) {
-                    if (nodes.size >= TOPOLOGY_MAX_NODES) {
-                        truncated = true;
-                        continue;
-                    }
-                    child = topologyNode(childNode, depth + 1);
-                    nodes.set(child.id, child);
-                    created = true;
-                }
-                const edgeKey = fromId + "->" + toId;
-                if (!edgeSeen.has(edgeKey)) {
-                    if (edges.length >= TOPOLOGY_MAX_EDGES) truncated = true;
-                    else {
-                        edgeSeen.add(edgeKey);
-                        edges.push({ from: fromId, to: toId });
-                    }
-                }
-                const stop = direction === "inbound" && child.contractKind === "outbound";
-                if (stop) continue;
-                if (depth + 1 < TOPOLOGY_MAX_DEPTH) {
-                    if (!nextSet.has(child.id)) {
-                        nextSet.add(child.id);
-                        next.push(child.id);
-                    }
-                } else if (created && depth + 1 === TOPOLOGY_MAX_DEPTH) {
-                    deepest.push(child.id);
-                }
-            }
-            frontier = next;
-        }
-        if (deepest.length) {
-            const rows =
-                direction === "inbound"
-                    ? await codegraph.queryCallsOut(Process, status.dbPath, deepest)
-                    : await codegraph.queryCallsIn(Process, status.dbPath, deepest);
-            if (rows.length) truncated = true;
-        }
-        const nodeList = Array.from(nodes.values());
-        const layout = layoutCallGraph(direction, nodeList, edges);
-        return {
-            direction,
-            entryKey: entry.key,
-            entryNodeId: rootNode.id,
-            nodes: layout.nodes,
-            edges,
-            nodeW: CALL_NODE_W,
-            nodeH: CALL_NODE_H,
-            width: layout.width,
-            height: layout.height,
-            nodeCount: nodeList.length,
-            edgeCount: edges.length,
-            truncated,
-        };
-    }
-
-    async function loadTopology(entry, force) {
-        const status = state.codegraphStatus;
-        if (!entry || !status || status.status !== "ready" || !status.dbPath) return;
-        const key = status.dbPath + ":" + String(status.updatedAt || 0) + ":" + entry.key;
-        if (!force && state.topologyKey === key && state.topologyTree) return;
-        state.topologyLoading = true;
-        state.topologyError = "";
-        state.topologyKey = key;
-        fire();
-        try {
-            const exclude = await readScanExcludePatterns();
-            const graph = await buildTopologyGraph(status, entry, exclude);
-            if (state.selectedContract !== entry.key || state.codegraphStatus !== status) return;
-            state.topologyTree = graph;
-        } catch (error) {
-            if (state.selectedContract === entry.key) {
-                state.topologyError = "生成调用拓扑失败：" + messageOf(error);
-                state.topologyTree = null;
-            }
-        } finally {
-            if (state.selectedContract === entry.key) {
-                state.topologyLoading = false;
-                fire();
-            }
-        }
-    }
-
-    function ensureTopologyForSelected() {
-        const entry = selectedContractEntry();
-        if (!entry) return;
-        const status = state.codegraphStatus;
-        if (!status || status.status !== "ready") return;
-        if (!state.topologyTree && !state.topologyLoading) task.spawn(() => loadTopology(entry, false));
-    }
-
-    async function readCodegraphDbSignature(dbPath) {
-        try {
-            const result = await Process.RunAsync({
-                program: "sh",
-                args: [
-                    "-c",
-                    'sig() { if [ -e "$1" ]; then stat -f "%m:%z" "$1" 2>/dev/null || stat -c "%Y:%s" "$1" 2>/dev/null || true; fi; }; sig "$1"; sig "$1-wal"',
-                    "sh",
-                    dbPath,
-                ],
-                timeout: 2,
-            });
-            if (!result || !result.ok) return "";
-            return String(result.stdout || "").trim();
-        } catch {
-            return "";
-        }
-    }
-
-    async function refreshSelectedContractDetail() {
-        const entry = selectedContractEntry();
-        const status = state.codegraphStatus;
-        if (!entry || !status || status.status !== "ready" || !status.dbPath || state.topologyLoading) return;
-        const directory = state.directory;
-        const signature = await readCodegraphDbSignature(status.dbPath);
-        if (disposed || state.directory !== directory || state.selectedContract !== entry.key || state.codegraphStatus !== status) return;
-        if (!signature) return;
-        const pollKey = status.dbPath + ":" + signature + ":" + entry.key;
-        if (contractDetailPollKey === pollKey && state.topologyTree) return;
-        let activeEntry = entry;
-        let entryChanged = false;
-        try {
-            const node = await codegraph.queryContractNode(Process, status.dbPath, entry.node && entry.node.id);
-            if (disposed || state.directory !== directory || state.selectedContract !== entry.key || state.codegraphStatus !== status) return;
-            if (node) {
-                const parsed = contractSchema.parseContractDoc(node.docstring);
-                if (parsed.entry) {
-                    const key = contractSchema.contractKey(parsed.entry);
-                    const nodeChanged = JSON.stringify(node) !== JSON.stringify(entry.node || {});
-                    if (key !== entry.key) {
-                        if (state.contractKindFilter !== "all" && state.contractKindFilter !== parsed.entry.kind) {
-                            state.selectedContract = null;
-                            state.topologyTree = null;
-                            state.topologyKey = "";
-                            closeContractPreview();
-                            fire();
-                            return;
-                        }
-                        const duplicate = state.contractEntries.some((item) => item.key === key && item.key !== entry.key);
-                        if (!duplicate) {
-                            const nextEntry = { ...parsed.entry, key: key, node: node };
-                            state.contractEntries = state.contractEntries.map((item) => (item.key === entry.key ? nextEntry : item));
-                            state.selectedContract = key;
-                            activeEntry = nextEntry;
-                            entryChanged = true;
-                        }
-                    } else if (nodeChanged) {
-                        const nextEntry = { ...parsed.entry, key: key, node: node };
-                        state.contractEntries = state.contractEntries.map((item) => (item.key === entry.key ? nextEntry : item));
-                        activeEntry = nextEntry;
-                        entryChanged = true;
-                    }
-                }
-            }
-        } catch {
-            return;
-        }
-        let graph;
-        try {
-            const exclude = await readScanExcludePatterns();
-            graph = await buildTopologyGraph(status, activeEntry, exclude);
-        } catch {
-            return;
-        }
-        if (disposed || state.directory !== directory || state.selectedContract !== activeEntry.key || state.codegraphStatus !== status) return;
-        contractDetailPollKey = status.dbPath + ":" + signature + ":" + activeEntry.key;
-        const graphChanged = JSON.stringify(state.topologyTree || null) !== JSON.stringify(graph);
-        if (graphChanged) {
-            state.topologyTree = graph;
-            state.topologyKey = status.dbPath + ":" + String(status.updatedAt || 0) + ":" + activeEntry.key;
-            state.topologyError = "";
-        }
-        if (!graphChanged && !entryChanged) return;
-        fire();
-    }
-
-    function renderContractDetail(view, entry) {
-        if (!entry) return emptyState("选择左侧契约条目查看详情与调用拓扑。");
-        const graph = state.topologyTree;
-        const graphError = state.topologyError || "";
-        const preview = state.contractPreview;
-        const matching = preview.entryRef === entry && preview.graphRef === graph && preview.graphError === graphError;
-        if (!matching) {
-            task.spawn(() => ensureContractPreview(entry));
-            return loadingState("渲染契约预览…");
-        }
-        if (preview.error) return emptyState(preview.error);
-        if (!preview.embedId) return loadingState("渲染契约预览…");
-        return ui.col({ key: "contract-detail-" + entry.key, w: "full", h: "full", grow: 1, minH: 0 }, [
-            ui.embed({
-                key: "contract-preview-embed-" + preview.embedId,
-                embed: preview.embedId,
-                w: "full",
-                h: "full",
-                grow: 1,
-                minH: 0,
-                radius: 0,
-            }),
-        ]);
-    }
-
-    function contractKindVariant(kind) {
-        if (kind === "inbound") return "accent";
-        if (kind === "job") return "success";
-        return "warning";
-    }
-
-    function contractDisplayTitle(entry) {
-        const title = String(entry.title || entry.id || "");
-        const name = entry.node && entry.node.name ? String(entry.node.name) : "";
-        const suffix = name ? " · " + name : "";
-        return suffix && title.endsWith(suffix) ? title.slice(0, -suffix.length) : title;
-    }
-
-    function contractRow(view, entry, depth) {
-        const selected = state.selectedContract === entry.key;
-        const indent = 4 + (depth || 0) * 14;
-        return ui.row(
-            {
-                key: "contract-row-" + entry.key,
-                w: "full",
-                minW: 0,
-                gap: 4,
-                align: "center",
-                radius: 4,
-                hover: "surface-hover",
-                selected: selected,
-                pl: indent,
-                pr: 4,
-                py: 5,
-                role: "button",
-                label: entry.node.name + " · " + entry.title,
-                onPress: view.Handler(() => selectContract(entry.key)),
-            },
-            [
-                ui.col({ grow: 1, shrink: true, minW: 0, gap: 1 }, [
-                    ui.row({ w: "full", minW: 0, gap: 5, align: "center" }, [
-                        ui.text(entry.node.name, TITLE_STYLE),
-                        ui.badge({ text: entry.kind, variant: contractKindVariant(entry.kind), shrink: false }),
-                    ]),
-                    ui.text(contractDisplayTitle(entry), { size: 11, color: "text-weak", truncate: true, shrink: true }),
-                ]),
-            ],
-        );
-    }
-
-    function buildContractTree(entries) {
-        const root = { dirs: new Map(), files: new Map(), count: 0 };
-        for (const entry of entries) {
-            const filePath = String((entry.node && entry.node.filePath) || "")
-                .replace(/\\/g, "/")
-                .replace(/^\.\//, "");
-            const parts = filePath.split("/").filter(Boolean);
-            if (!parts.length) continue;
-            let node = root;
-            node.count += 1;
-            for (let index = 0; index < parts.length - 1; index += 1) {
-                const name = parts[index];
-                if (!node.dirs.has(name)) {
-                    node.dirs.set(name, {
-                        name,
-                        path: parts.slice(0, index + 1).join("/"),
-                        dirs: new Map(),
-                        files: new Map(),
-                        count: 0,
-                    });
-                }
-                node = node.dirs.get(name);
-                node.count += 1;
-            }
-            const fileName = parts[parts.length - 1];
-            if (!node.files.has(fileName)) {
-                node.files.set(fileName, { name: fileName, path: filePath, entries: [], count: 0 });
-            }
-            const fileNode = node.files.get(fileName);
-            fileNode.entries.push(entry);
-            fileNode.count += 1;
-        }
-        return root;
-    }
-
-    function contractDirChain(dir) {
-        const names = [dir.name];
-        let leaf = dir;
-        while (leaf.files.size === 0 && leaf.dirs.size === 1) {
-            leaf = leaf.dirs.values().next().value;
-            names.push(leaf.name);
-        }
-        const label = names.length > 2 ? names[0] + "/…/" + names[names.length - 1] + "/" : names.join("/") + "/";
-        return { leaf, label, fullPath: leaf.path };
-    }
-
-    function renderContractTree(view, node, depth, out) {
-        const dirs = Array.from(node.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
-        for (const dir of dirs) {
-            const chain = contractDirChain(dir);
-            const collapseKey = "dir:" + dir.path;
-            const collapsed = !!state.contractTreeCollapsed[collapseKey];
-            out.push(
-                ui.row(
-                    { key: "contract-dir-" + dir.path, w: "full", minW: 0, gap: 4, align: "center", radius: 4, hover: "surface-hover", pl: 4 + depth * 14, pr: 4 },
-                    [
-                        ui.row(
-                            {
-                                key: "contract-dir-main-" + dir.path,
-                                grow: 1,
-                                shrink: true,
-                                minW: 0,
-                                gap: 6,
-                                align: "center",
-                                py: 5,
-                                px: 4,
-                                role: "button",
-                                label: chain.label + " 目录",
-                                help: chain.fullPath,
-                                onPress: view.Handler(() => {
-                                    state.contractTreeCollapsed[collapseKey] = !state.contractTreeCollapsed[collapseKey];
-                                    fire();
-                                }),
-                            },
-                            [
-                                ui.text(collapsed ? "▸" : "▾", { size: 11, color: "text-weak", shrink: false }),
-                                ui.text(chain.label, { size: 12, weight: "semibold", color: "text-base", truncate: true, shrink: true }),
-                                ui.text(String(dir.count), { size: 10, color: "text-weak", shrink: false }),
-                            ],
-                        ),
-                    ],
-                ),
-            );
-            if (!collapsed) renderContractTree(view, chain.leaf, depth + 1, out);
-        }
-        const files = Array.from(node.files.values()).sort((a, b) => a.name.localeCompare(b.name));
-        for (const file of files) {
-            const collapseKey = "file:" + file.path;
-            const collapsed = !!state.contractTreeCollapsed[collapseKey];
-            out.push(
-                ui.row(
-                    { key: "contract-file-" + file.path, w: "full", minW: 0, gap: 4, align: "center", radius: 4, hover: "surface-hover", pl: 4 + depth * 14, pr: 4 },
-                    [
-                        ui.row(
-                            {
-                                key: "contract-file-main-" + file.path,
-                                grow: 1,
-                                shrink: true,
-                                minW: 0,
-                                gap: 6,
-                                align: "center",
-                                py: 5,
-                                px: 4,
-                                role: "button",
-                                label: file.name + " 文件",
-                                onPress: view.Handler(() => {
-                                    state.contractTreeCollapsed[collapseKey] = !state.contractTreeCollapsed[collapseKey];
-                                    fire();
-                                }),
-                            },
-                            [
-                                ui.text(collapsed ? "▸" : "▾", { size: 11, color: "text-weak", shrink: false }),
-                                ui.text(file.name, { size: 12, color: "text-base", mono: true, truncate: true, shrink: true }),
-                                ui.text(String(file.entries.length), { size: 10, color: "text-weak", shrink: false }),
-                            ],
-                        ),
-                    ],
-                ),
-            );
-            if (collapsed) continue;
-            const entries = file.entries
-                .slice()
-                .sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-            for (const entry of entries) out.push(contractRow(view, entry, depth + 1));
-        }
-    }
-
-    function renderContractsPane(view) {
-        const status = state.codegraphStatus;
-        const ready = !!(status && status.status === "ready");
-        if (!ready && !state.codegraphStatusError) {
-            const text =
-                state.codegraphStatusLoading || !status
-                    ? "读取 CodeGraph 状态…"
-                    : "CodeGraph 正在准备索引（" + status.status + "）…";
-            return loadingState(text);
-        }
-        const loading = !state.contractsLoaded || state.contractLoading || state.contractSyncing;
-        if (ready && loading && !state.contractEntries.length && !state.contractError) {
-            return loadingState(
-                state.contractSyncing && !state.contractLoading ? "正在同步 CodeGraph 索引并加载契约…" : "正在加载契约条目…",
-            );
-        }
-        const leftChildren = [];
-        if (!ready) {
-            leftChildren.push(
-                ui.text(
-                    state.codegraphStatusError ||
-                        (status && status.status
-                            ? "CodeGraph " + status.status + "…"
-                            : state.codegraphStatusLoading
-                              ? "读取 CodeGraph 状态…"
-                              : "CodeGraph 尚未初始化"),
-                    { key: "contract-left-status", size: 12, color: "text-weak", wrap: true, px: 8, py: 8 },
-                ),
-            );
-        } else {
-            const topItems = [];
-            if (state.contractEntries.length) {
-                const counts = { all: state.contractEntries.length, inbound: 0, outbound: 0, job: 0 };
-                for (const entry of state.contractEntries) counts[entry.kind] = (counts[entry.kind] || 0) + 1;
-                const filterDefs = [
-                    ["all", "全部"],
-                    ["inbound", "Inbound"],
-                    ["outbound", "Outbound"],
-                    ["job", "Job"],
-                ];
-                topItems.push(
-                    renderTypeFilterControl(
-                        view,
-                        "contract-type-filter",
-                        filterDefs.map(([kind, label]) => ({
-                            value: kind,
-                            label: label + " (" + String(counts[kind] || 0) + ")",
-                        })),
-                        state.contractKindFilter,
-                        (value) => setContractKindFilter(value),
-                    ),
-                );
-            } else {
-                topItems.push(ui.text("契约", { size: 12, color: "text-weak" }));
-            }
-            topItems.push(ui.spacer());
-            topItems.push(
-                ui.iconButton({
-                    key: "contract-refresh",
-                    icon: "refresh",
-                    label: "刷新契约",
-                    help: "手动刷新契约",
-                    size: "small",
-                    disabled: state.contractLoading || state.contractSyncing,
-                    onPress: view.Handler(() => manualRefreshContracts()),
-                }),
-            );
-            leftChildren.push(ui.row({ key: "contract-toolbar", w: "full", px: 8, py: 6, gap: 6, align: "center" }, topItems));
-            if (loading) {
-                leftChildren.push(
-                    ui.text("正在刷新契约…", { key: "contract-refreshing", size: 11, color: "text-weak", wrap: true, px: 8, py: 4 }),
-                );
-            }
-            if (state.contractIssues.length) {
-                leftChildren.push(
-                    ui.text("标记问题 " + state.contractIssues.length + " 项", { key: "contract-issues", size: 11, color: "status-warning", wrap: true, px: 8, py: 4 }),
-                );
-                for (let index = 0; index < state.contractIssues.length; index += 1) {
-                    leftChildren.push(
-                        ui.text(state.contractIssues[index], { key: "contract-issue-" + index, size: 11, color: "status-warning", wrap: true, px: 10, pb: 3 }),
-                    );
-                }
-            }
-            if (state.contractError) {
-                leftChildren.push(ui.text(state.contractError, { key: "contract-error", size: 11, color: "status-warning", wrap: true, px: 8, py: 4 }));
-            }
-            if (!state.contractEntries.length) {
-                leftChildren.push(ui.text("没有找到带 @contract 文档注释的契约条目。", { key: "contract-empty", size: 12, color: "text-weak", wrap: true, px: 8, py: 8 }));
-            } else {
-                const filtered =
-                    state.contractKindFilter === "all"
-                        ? state.contractEntries
-                        : state.contractEntries.filter((entry) => entry.kind === state.contractKindFilter);
-                if (!filtered.length) {
-                    leftChildren.push(ui.text("该类型暂无契约条目。", { key: "contract-filter-empty", size: 12, color: "text-weak", wrap: true, px: 8, py: 8 }));
-                } else {
-                    renderContractTree(view, buildContractTree(filtered), 0, leftChildren);
-                }
-            }
-        }
-        const sidebar = ui.col({ key: "contracts-sidebar", w: "full", h: "full", minH: 0, scrollY: true, pad: 4, gap: 1 }, leftChildren);
-        const detail = !ready
-            ? emptyState(state.codegraphStatusError || "CodeGraph 正在准备中…")
-            : renderContractDetail(view, selectedContractEntry());
-        return renderSplitLayout(view, sidebar, detail);
     }
 
     // ---- source-comment technical debt tab --------------------------------
@@ -4638,11 +3408,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 icon: "file-document",
             },
             {
-                id: TAB_CONTRACTS,
-                label: "契约",
-                icon: "code",
-            },
-            {
                 id: TAB_DEBTS,
                 label: "技术债",
                 icon: "warning",
@@ -4666,7 +3431,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 onChange: view.Handler((event) => {
                     if (
                         event.value === TAB_DOCS ||
-                        event.value === TAB_CONTRACTS ||
                         event.value === TAB_PLANS ||
                         event.value === TAB_MATERIALS ||
                         event.value === TAB_DEBTS
@@ -4701,7 +3465,6 @@ module.exports = plugin.defineWindow((ctx) => {
         if (activeTab === TAB_DOCS) body = renderDocPane(view, props);
         else if (activeTab === TAB_PLANS) body = renderPlansPane(view, props);
         else if (activeTab === TAB_MATERIALS) body = renderMaterialsPane(view);
-        else if (activeTab === TAB_CONTRACTS) body = renderContractsPane(view);
         else body = renderDebtsPane(view);
 
         return ui.col({ w: "full", h: "full", fill: "bg-base" }, [toolbar, ui.divider(), body]);

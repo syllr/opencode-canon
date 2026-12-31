@@ -151,16 +151,6 @@ function listPlans(root) {
     return out;
 }
 
-/**
- * @contract
- * kind: inbound
- * component: opencode-canon
- * module: plan
- * id: plan-tools
- * title: Plan 读写工具
- * response.error.format: 文件名/归属/frontmatter 校验失败抛出含文件名或字段的 Error；成功返回 { output, content: string }（list 的 output 为 Plan[]）
- * response.error.branch: 按文件边界/项目归属/frontmatter 校验分支处理，不匹配错误文本做业务分支
- */
 export function registerPlanTools(ctx, root) {
     const workspace = normalizeProject(root);
     return ctx.tool.transform((editor) => {

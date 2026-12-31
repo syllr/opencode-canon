@@ -55,7 +55,7 @@ node <skill>/assets/check-agents.mjs [--root <dir>] [--changed] [--require <glob
 
 ## 完成判定
 
-- 目标目录的 `AGENTS.md` 已生成或更新；标记外内容未被改动。
+- 目标目录的 `AGENTS.md` 已生成或更新；标记外内容未被改动。向用户汇报路径时用 Markdown 超链接（如 `[modules/foo/AGENTS.md](modules/foo/AGENTS.md)`），不要用行内代码或纯文本。
 - 骨架按模板，可选节只在有增量时出现；可选 Code Style 固定最后。
 - 父子链已双向检查；没有重复父级、没有未解决的冲突。
 - 检查脚本通过；每条规则都是本目录成立的原则，不含流程步骤、易变清单与校验卡点。

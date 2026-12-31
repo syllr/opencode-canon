@@ -10,6 +10,7 @@ description: 查看、选择或删除当前项目（~/.opencode/plan 按 project
 ## 查看列表
 
 - 用 `tools.plan.list` 列出全局 `~/.opencode/plan/` 下 `project` 等于当前工作区绝对路径的 Markdown 计划，不列其他项目的计划；不要自己扫目录。
+- 向用户展示计划路径（`Plan 文件` 表格列、`当前 plan：`、删除确认与回报）时用 Markdown 超链接（如 `[~/.opencode/plan/login-refactor.md](~/.opencode/plan/login-refactor.md)`），不要用行内代码或纯文本。
 - 生成 Markdown 表格：`Plan 文件`（路径）/ `标题` / `修改时间` / `状态`（按任务统计：未做、未完成、已做、跳过；非模板计划可留空）/ `大小`，按修改时间从新到旧排。
 - 目录不存在或没有文件时直接说明；不要增减表格内容。
 

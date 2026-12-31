@@ -1,7 +1,7 @@
 {
   "name": "opencode-canon",
   "version": "0.1.0",
-  "description": "OpenCode Canon: project engineering standards, Markdown docs/plan/contract/debt tools, and workbench panel.",
+  "description": "OpenCode Canon: project engineering standards, Markdown docs/plan/debt tools, and workbench panel.",
   "type": "module",
   "main": "src/plugin.js",
   "exports": {

@@ -1,6 +1,6 @@
 ---
 name: code-clean
-description: 配置或使用项目自己的 lint/formatter/typecheck 规则：先识别项目语言、包管理器与已有质量工具配置，优先复用项目已有命令与规则；缺配置时先给最小方案，经用户确认后再写项目配置/脚本；支持 Go、Java、Python、JS/TS。触发词：配置 lint、加 linter、代码规范、代码质量、检查代码、修复 lint、code-clean。
+description: 配置或使用项目自己的 lint/formatter/typecheck 规则：先识别项目语言、包管理器与已有质量工具配置，优先复用项目已有命令与规则；缺配置时先给最小方案，经用户确认后再写项目配置/脚本；支持 Go、Java、Python、JS/TS。触发词：配置 lint、加 linter、代码规范、代码质量、跑项目 lint/typecheck、修复 lint、code-clean。
 ---
 
 # code-clean — 项目自己的质量规则
@@ -31,8 +31,8 @@ description: 配置或使用项目自己的 lint/formatter/typecheck 规则：�
 
 1. 复用第 1 步找到的项目命令/配置；按文件类型只跑对应语言的检查，不跑无关工具。
 2. 有统一命令（如 `make check`、`pnpm lint`、`./mvnw verify`）就用它；没有时分别跑项目已有 linter/formatter/typecheck。
-3. 输出按 `file:line` + 规则/阶段 + 问题收敛，区分已有基线与本次改动；生成物、vendor、依赖目录不报。
-4. 不为了让检查通过而改配置、关规则或改无关代码；`docs/TECH-DEBT.json` 技术债清单与 `@contract` 注释由各自专用约定校验，不在本 Skill 重复实现。
+3. 输出按 `file:line`（用 Markdown 超链接，如 `[src/a.ts:12](src/a.ts:12)`，不要用行内代码或纯文本）+ 规则/阶段 + 问题收敛，区分已有基线与本次改动；生成物、vendor、依赖目录不报。
+4. 不为了让检查通过而改配置、关规则或改无关代码；`docs/TECH-DEBT.json` 技术债清单由专用约定校验，不在本 Skill 重复实现。
 
 ## 4. 模式：修复
 

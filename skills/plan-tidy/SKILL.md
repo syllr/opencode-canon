@@ -9,6 +9,7 @@ description: 整理当前项目（~/.opencode/plan 按 project 归属）的计�
 
 - 用 `tools.plan.read` 读取目标计划；拆分/合并后的计划用 `tools.plan.write` 整篇写入；删除用 `tools.plan.remove`；只动确认过的文件。
 - 所有计划位于全局 `~/.opencode/plan/`，只处理 `project` 归属当前工作区的 Markdown 文件；保留 frontmatter `template: opencode-canon/plan` + `project` 与 `- [ ] / - [~] / - [x] / - [-]` 任务标记。
+- 向用户说明涉及的 plan 路径（方案、子计划表、合并/删除/归档回报）时用 Markdown 超链接（如 `[~/.opencode/plan/login-refactor.md](~/.opencode/plan/login-refactor.md)`），不要用行内代码或纯文本。
 
 ## 拆
 
