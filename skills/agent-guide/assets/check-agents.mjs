@@ -21,14 +21,13 @@ const errors = []
 const warnings = []
 
 function walkAgents(dir, out = []) {
-  for (const name of readdirSync(dir)) {
-    if (IGNORE_DIRS.has(name)) continue
-    const full = join(dir, name)
-    const stat = statSync(full)
-    if (stat.isDirectory()) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORE_DIRS.has(entry.name) || entry.isSymbolicLink()) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
       if (existsSync(join(full, '.git'))) continue
       walkAgents(full, out)
-    } else if (name === 'AGENTS.md') out.push(full)
+    } else if (entry.name === 'AGENTS.md') out.push(full)
   }
   return out
 }

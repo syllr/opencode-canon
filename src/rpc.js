@@ -16,6 +16,14 @@ const stateOutput = {
   required: ['enabled', 'mode'],
   additionalProperties: false,
 };
+const notifySlowContractOutput = {
+  type: 'object',
+  properties: {
+    sent: { type: 'boolean' },
+  },
+  required: ['sent'],
+  additionalProperties: false,
+};
 
 export const ScaffoldRpc = {
   id: 'opencode-canon',
@@ -52,6 +60,21 @@ export const ScaffoldRpc = {
         },
         storage_unavailable: storageError,
       },
+    },
+    notifySlowContract: {
+      input: {
+        type: 'object',
+        properties: {
+          sessionID: { type: 'string' },
+          directory: { type: 'string' },
+          elapsedMs: { type: 'number' },
+          stage: { type: 'string' },
+        },
+        required: ['sessionID', 'directory', 'elapsedMs', 'stage'],
+        additionalProperties: false,
+      },
+      output: notifySlowContractOutput,
+      errors: {},
     },
   },
   events: {},

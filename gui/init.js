@@ -15,6 +15,7 @@ const PANEL = "docs";
 const TAB_DOCS = "docs";
 const TAB_CONTRACTS = "contracts";
 const TAB_PLANS = "plans";
+const TAB_MATERIALS = "materials";
 const TAB_DEBTS = "debts";
 const SOURCE_DOCS = "docs";
 const SOURCE_PLANS = "plans";
@@ -123,11 +124,15 @@ module.exports = plugin.defineWindow((ctx) => {
     const changed = ctx.CreateSignal();
     let disposed = false;
     let codegraphPollTimer = null;
-    let codegraphSyncPromise = null;
+    const codegraphSyncs = new Map();
+    let contractRefreshBusy = null;
+    let contractDetailPollKey = "";
     let selectedPollTimer = null;
     let selectedPolling = false;
     let docsReloadPending = false;
     let plansRefreshing = false;
+    let materialsRefreshing = false;
+    let materialsReloadPending = false;
     let debtsReloadPending = false;
     let sidebarAnim = 0;
     const generations = { docs: 0, debts: 0, contracts: 0 };
@@ -148,6 +153,15 @@ module.exports = plugin.defineWindow((ctx) => {
         plansLoadedFor: null,
         selectedDoc: null,
         docTypeFilter: "all",
+        materialNodes: {},
+        materialLoadedFor: null,
+        materialLoading: false,
+        materialError: "",
+        materialFilter: "all",
+        materialExpanded: {},
+        materialDirLoading: {},
+        selectedMaterial: null,
+        materialHeadings: {},
         sidebarCollapsed: false,
         sidebarSize: 280,
         selectedPlan: null,
@@ -178,7 +192,7 @@ module.exports = plugin.defineWindow((ctx) => {
         selectedContract: null,
         contractKindFilter: "all",
         contractTreeCollapsed: {},
-        contractPollTicks: 0,
+        contractAutoLoadedFor: null,
         contractPreview: { entryRef: null, graphRef: null, graphError: "", embedId: null, loading: false, error: "" },
         topologyKey: "",
         topologyTree: null,
@@ -206,39 +220,13 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     async function readScanExcludePatterns() {
-        const patterns = [];
         try {
             const result = await Workspace.ReadFileAsync(CODEGRAPH_CONFIG_PATH);
-            if (result && typeof result.text === "string") patterns.push(...scanIgnore.parseExcludePatterns(result.text));
+            if (result && typeof result.text === "string") return scanIgnore.parseExcludePatterns(result.text);
         } catch {
             // no codegraph.json or unreadable
         }
-        async function addGitignore(base, depth) {
-            if (depth > 4) return;
-            const rel = base ? base + "/.gitignore" : ".gitignore";
-            try {
-                const result = await Workspace.ReadFileAsync(rel);
-                if (result && typeof result.text === "string") {
-                    patterns.push(...scanIgnore.scopePatterns(scanIgnore.parseGitignore(result.text), base));
-                }
-            } catch {
-                // no .gitignore here
-            }
-            let children = [];
-            try {
-                children = base ? await Workspace.ListDirAsync(base) : await Workspace.ListDirAsync();
-            } catch {
-                return;
-            }
-            for (const child of children || []) {
-                if (!child.isDir) continue;
-                const name = String(child.name || "");
-                if (!name || name.startsWith(".") || scanIgnore.DEFAULT_IGNORE_DIRS.has(name)) continue;
-                await addGitignore(child.path, depth + 1);
-            }
-        }
-        await addGitignore("", 0);
-        return patterns;
+        return [];
     }
 
     function closeContractPreview() {
@@ -438,6 +426,7 @@ module.exports = plugin.defineWindow((ctx) => {
         state.selectedContract = null;
         state.contractKindFilter = "all";
         state.contractTreeCollapsed = {};
+        state.contractAutoLoadedFor = null;
         state.topologyKey = "";
         state.topologyTree = null;
         state.topologyLoading = false;
@@ -453,6 +442,15 @@ module.exports = plugin.defineWindow((ctx) => {
         state.debtTreeCollapsed = {};
         state.selectedDoc = null;
         state.docTypeFilter = "all";
+        state.materialNodes = {};
+        state.materialLoadedFor = null;
+        state.materialLoading = false;
+        state.materialError = "";
+        state.materialFilter = "all";
+        state.materialExpanded = {};
+        state.materialDirLoading = {};
+        state.selectedMaterial = null;
+        state.materialHeadings = {};
         state.selectedPlan = null;
         state.docTreeCollapsed = {};
         state.docs = [];
@@ -472,6 +470,9 @@ module.exports = plugin.defineWindow((ctx) => {
         generations.contracts += 1;
         docsReloadPending = false;
         debtsReloadPending = false;
+        materialsReloadPending = false;
+        contractRefreshBusy = null;
+        contractDetailPollKey = "";
     }
 
     // ---- unified refresh coordinator ---------------------------------------
@@ -520,14 +521,17 @@ module.exports = plugin.defineWindow((ctx) => {
                     if (plan) await reloadPlanFromDisk(plan, true);
                 };
             }
+        } else if (state.tab === TAB_MATERIALS) {
+            job = async () => {
+                const node = state.selectedMaterial ? state.materialNodes[state.selectedMaterial] : null;
+                if (node && !node.isDir && node.types.includes("md")) await reloadMaterialFromDisk(node.path, true);
+            };
+        } else if (state.tab === TAB_CONTRACTS) {
+            if (state.selectedContract && !state.contractLoading && !state.contractSyncing && !state.topologyLoading) {
+                job = () => refreshSelectedContractDetail();
+            }
         } else if (state.tab === TAB_DEBTS) {
             if (!state.debtLoading) job = () => pollDebtsOnce();
-        } else if (state.tab === TAB_CONTRACTS) {
-            state.contractPollTicks = (state.contractPollTicks || 0) + 1;
-            if (state.contractPollTicks >= 30) {
-                state.contractPollTicks = 0;
-                if (!state.contractLoading && !state.contractSyncing) job = () => refreshContractsNow();
-            }
         }
         if (!job) return;
         selectedPolling = true;
@@ -604,12 +608,31 @@ module.exports = plugin.defineWindow((ctx) => {
         const tab = state.tab;
         if (tab === TAB_PLANS) {
             task.spawn(() => refreshPlans(true));
+        } else if (tab === TAB_MATERIALS) {
+            if (state.materialLoadedFor !== state.directory && !materialsRefreshing) task.spawn(() => refreshMaterials());
         } else if (tab === TAB_DEBTS) {
             ensureDebtsLoaded(true);
         } else if (tab === TAB_CONTRACTS) {
-            state.contractPollTicks = 0;
-            state.contractKey = "";
-            task.spawn(() => refreshContractsNow());
+            if (state.contractAutoLoadedFor !== state.directory) {
+                state.contractAutoLoadedFor = state.directory;
+                state.contractKey = "";
+                task.spawn(() => refreshContractsNow());
+            }
+        }
+    }
+
+    function reloadTabOnEntry(tab) {
+        if (!refreshSourceAvailable()) return;
+        if (tab === TAB_DOCS) {
+            loadDocsIfNeeded(true);
+        } else if (tab === TAB_PLANS) {
+            task.spawn(() => refreshPlans(true));
+        } else if (tab === TAB_MATERIALS) {
+            task.spawn(() => refreshMaterials());
+        } else if (tab === TAB_DEBTS) {
+            ensureDebtsLoaded(true);
+        } else if (tab === TAB_CONTRACTS) {
+            manualRefreshContracts();
         }
     }
 
@@ -798,7 +821,7 @@ module.exports = plugin.defineWindow((ctx) => {
         function add(entry) {
             const path = String(entry.path || "").replace(/\\/g, "/");
             if (!path || seen[path]) return;
-            if (path.includes("/assets/") || path.startsWith(".scratch/")) return;
+            if (path.startsWith("docs/L2/assets/") || path.startsWith(".scratch/")) return;
             if (!path.endsWith(".md")) return;
             seen[path] = true;
             entries.push({ path, modified: entry.modified || 0, size: entry.size || 0 });
@@ -1276,6 +1299,694 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    const MATERIAL_TYPES = ["md", "env", "properties", "yml", "yaml", "json", "docker"];
+    const MATERIAL_EXTRA_IGNORE_DIRS = [".workdesk-test"];
+
+    function shellSingleQuote(value) {
+        return "'" + String(value).replace(/'/g, "'\\''") + "'";
+    }
+
+    function materialBlacklistDirs() {
+        const names = [];
+        for (const name of scanIgnore.DEFAULT_IGNORE_DIRS) {
+            if (name === ".git" || name === ".codegraph") continue;
+            names.push(name);
+        }
+        for (const name of MATERIAL_EXTRA_IGNORE_DIRS) names.push(name);
+        return Array.from(new Set(names)).sort();
+    }
+
+    const MATERIAL_TYPE_TESTS = {
+        md: ["-name '*.md'"],
+        env: ["-name '.env'", "-name '.env.*'", "-name '*.env'"],
+        properties: ["-name '*.properties'"],
+        yml: ["-name '*.yml'"],
+        yaml: ["-name '*.yaml'"],
+        json: ["-name '*.json'"],
+        docker: [
+            "-name 'Dockerfile*'",
+            "-name '.dockerignore'",
+            "-name '*.dockerignore'",
+            "-name 'docker-compose*.yml'",
+            "-name 'docker-compose*.yaml'",
+            "-name 'compose*.yml'",
+            "-name 'compose*.yaml'",
+        ],
+    };
+
+    function materialFileTests(filter) {
+        if (filter && filter !== "all" && filter !== "ignored" && MATERIAL_TYPE_TESTS[filter]) {
+            return MATERIAL_TYPE_TESTS[filter].join(" -o ");
+        }
+        return MATERIAL_TYPES.flatMap((type) => MATERIAL_TYPE_TESTS[type]).join(" -o ");
+    }
+
+    function materialListScript(options) {
+        const mode = options.mode;
+        const fileTests = materialFileTests(mode === "normal" ? options.filter : "all");
+        const names = materialBlacklistDirs().map((name) => shellSingleQuote(name)).join(" ");
+        const dirTests = materialBlacklistDirs()
+            .map((name) => "-name " + shellSingleQuote(name))
+            .join(" -o ");
+        const skipHidden = "\\( -name '.git' -o -name '.codegraph' \\)";
+        const pruneIgnored = `\\( ${skipHidden} -o ${dirTests} -o -exec test -e '{}/.git' ';' \\)`;
+        const probePrune = mode === "normal" ? pruneIgnored : skipHidden;
+        const lines = [
+            'cd "$1" || exit 1',
+            "probe() {",
+            `    find "$1" -mindepth 1 \\( ${probePrune} \\) -prune -o -type f \\( ${fileTests} \\) -print -quit 2>/dev/null | grep -q .`,
+            "}",
+        ];
+        if (mode === "ignoredRoot") {
+            lines.push(
+                `find . -mindepth 1 -type d ${skipHidden} -prune -o -type d \\( ${dirTests} -o -exec test -e '{}/.git' ';' \\) -prune -print | sed 's|^\\./||' | while IFS= read -r rel; do`,
+                '    if probe "./$rel"; then echo "DI $rel"; fi',
+                "done",
+            );
+            return lines.join("\n");
+        }
+        lines.push(`find . -mindepth 1 -maxdepth 1 -type f \\( ${fileTests} \\) -print | sed 's|^\\./||;s|^|F |'`);
+        lines.push(
+            "find . -mindepth 1 -maxdepth 1 -type d -print | while IFS= read -r d; do",
+            "    base=${d#./}",
+            '    case "$base" in .git|.codegraph) continue ;; esac',
+            "    ignored=0",
+            `    for name in ${names}; do if [ "$base" = "$name" ]; then ignored=1; break; fi; done`,
+            '    if [ "$ignored" = 0 ] && [ -e "$d/.git" ]; then ignored=1; fi',
+        );
+        if (mode === "ignoredInside") {
+            lines.push('    if probe "$d"; then');
+            lines.push('        if [ "$ignored" = 1 ]; then echo "DI $base"; else echo "DN $base"; fi');
+            lines.push("    fi");
+        } else {
+            lines.push('    [ "$ignored" = 1 ] && continue');
+            lines.push('    if probe "$d"; then echo "DN $base"; fi');
+        }
+        lines.push("done");
+        return lines.join("\n");
+    }
+
+    async function scanMaterialDirectory(rootRel, options) {
+        const result = await Process.RunAsync({
+            program: "sh",
+            args: ["-c", materialListScript(options), "sh", rootRel || "."],
+            cwd: state.directory,
+            timeout: 8,
+        });
+        if (!result || !result.ok) {
+            throw new Error((result && (result.error || result.stderr)) || "读取资料目录失败");
+        }
+        const dirs = [];
+        const files = [];
+        for (const line of String(result.stdout || "").split(/\r?\n/)) {
+            if (!line) continue;
+            let kind = "";
+            let rel = "";
+            if (line.startsWith("DI ")) {
+                kind = "DI";
+                rel = line.slice(3);
+            } else if (line.startsWith("DN ")) {
+                kind = "DN";
+                rel = line.slice(3);
+            } else if (line.startsWith("F ")) {
+                kind = "F";
+                rel = line.slice(2);
+            } else {
+                continue;
+            }
+            rel = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+            if (!rel || rel === ".") continue;
+            if (kind === "F") files.push(rel);
+            else dirs.push({ path: rel, blacklisted: kind === "DI" });
+        }
+        return { dirs, files };
+    }
+
+    function materialFileInfo(filePath) {
+        const base = String(filePath || "").split("/").pop() || "";
+        const lower = base.toLowerCase();
+        const types = [];
+        const docker =
+            lower === "dockerfile" ||
+            lower.startsWith("dockerfile.") ||
+            lower === ".dockerignore" ||
+            lower.endsWith(".dockerignore") ||
+            /^docker-compose.*\.(yml|yaml)$/.test(lower) ||
+            /^compose.*\.(yml|yaml)$/.test(lower);
+        if (docker) types.push("docker");
+        if (lower === ".env" || lower.startsWith(".env.") || lower.endsWith(".env")) types.push("env");
+        const ext = lower.includes(".") ? lower.slice(lower.lastIndexOf(".") + 1) : "";
+        if (ext === "md" || ext === "properties" || ext === "yml" || ext === "yaml" || ext === "json") types.push(ext);
+        if (!types.length) return null;
+        return { types, label: types[0] };
+    }
+
+    function ensureMaterialDir(nodes, dirPath, flags) {
+        if (!dirPath) {
+            if (!nodes[""]) {
+                nodes[""] = {
+                    path: "",
+                    name: "",
+                    isDir: true,
+                    blacklisted: false,
+                    underIgnored: false,
+                    loaded: true,
+                    children: [],
+                };
+            }
+            return nodes[""];
+        }
+        if (nodes[dirPath]) {
+            if (flags) {
+                if (flags.blacklisted) nodes[dirPath].blacklisted = true;
+                if (flags.underIgnored) nodes[dirPath].underIgnored = true;
+            }
+            return nodes[dirPath];
+        }
+        const slash = dirPath.lastIndexOf("/");
+        const parentPath = slash >= 0 ? dirPath.slice(0, slash) : "";
+        const parent = ensureMaterialDir(nodes, parentPath);
+        const node = {
+            path: dirPath,
+            name: dirPath.slice(slash + 1),
+            isDir: true,
+            blacklisted: !!(flags && flags.blacklisted),
+            underIgnored: !!(flags && flags.underIgnored),
+            loaded: false,
+            children: [],
+        };
+        nodes[dirPath] = node;
+        if (!parent.children.includes(dirPath)) parent.children.push(dirPath);
+        return node;
+    }
+
+    function addMaterialFile(nodes, filePath, info, underIgnored) {
+        if (nodes[filePath]) return;
+        const slash = filePath.lastIndexOf("/");
+        const parentPath = slash >= 0 ? filePath.slice(0, slash) : "";
+        const parent = ensureMaterialDir(nodes, parentPath);
+        nodes[filePath] = {
+            path: filePath,
+            name: filePath.slice(slash + 1),
+            isDir: false,
+            types: info.types,
+            label: info.label,
+            underIgnored: !!underIgnored,
+        };
+        if (!parent.children.includes(filePath)) parent.children.push(filePath);
+    }
+
+    async function restoreMaterialSelection(filePath, directory, filter) {
+        if (!filePath) return false;
+        if (disposed || state.directory !== directory || state.materialFilter !== filter) return false;
+        const parts = filePath.split("/").filter(Boolean);
+        if (!parts.length) return false;
+        if (parts.length === 1) {
+            const node = state.materialNodes[filePath];
+            return !!(node && !node.isDir && materialFileVisible(node));
+        }
+        const ancestors = [];
+        for (let i = 1; i < parts.length; i += 1) ancestors.push(parts.slice(0, i).join("/"));
+        let start = -1;
+        for (let i = 0; i < ancestors.length; i += 1) {
+            const node = state.materialNodes[ancestors[i]];
+            if (node && node.isDir) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) return false;
+        for (let i = start; i < ancestors.length; i += 1) {
+            const dir = ancestors[i];
+            const node = state.materialNodes[dir];
+            if (!node || !node.isDir) return false;
+            if (!node.loaded) await loadMaterialDirectory(dir);
+            if (disposed || state.directory !== directory || state.materialFilter !== filter) return false;
+            if (!state.materialNodes[dir]) return false;
+            state.materialExpanded[dir] = true;
+        }
+        const fileNode = state.materialNodes[filePath];
+        return !!(fileNode && !fileNode.isDir && materialFileVisible(fileNode));
+    }
+
+    async function refreshMaterials() {
+        const directory = state.directory;
+        if (!directory || state.projectStatus !== "enabled") return false;
+        if (materialsRefreshing) {
+            materialsReloadPending = true;
+            return false;
+        }
+        materialsRefreshing = true;
+        const filter = state.materialFilter;
+        state.materialLoading = true;
+        state.materialError = "";
+        fire();
+        try {
+            const mode = filter === "ignored" ? "ignoredRoot" : "normal";
+            const scanned = await scanMaterialDirectory("", { mode: mode, filter: filter });
+            if (disposed || state.directory !== directory) return false;
+            if (state.materialFilter !== filter) {
+                materialsReloadPending = true;
+                return false;
+            }
+            const nodes = {};
+            ensureMaterialDir(nodes, "");
+            for (const dir of scanned.dirs) {
+                if (mode === "ignoredRoot") {
+                    const node = {
+                        path: dir.path,
+                        name: dir.path,
+                        isDir: true,
+                        blacklisted: true,
+                        underIgnored: true,
+                        loaded: false,
+                        children: [],
+                    };
+                    nodes[dir.path] = node;
+                    nodes[""].children.push(dir.path);
+                    continue;
+                }
+                const node = ensureMaterialDir(nodes, dir.path, {
+                    blacklisted: dir.blacklisted,
+                    underIgnored: filter === "ignored" && dir.blacklisted,
+                });
+                node.loaded = false;
+            }
+            for (const rel of scanned.files) {
+                const info = materialFileInfo(rel);
+                if (info) addMaterialFile(nodes, rel, info, false);
+            }
+            state.materialNodes = nodes;
+            state.materialLoadedFor = directory;
+            state.materialExpanded = {};
+            state.materialDirLoading = {};
+            state.materialHeadings = {};
+            if (state.selectedMaterial) {
+                const restored = await restoreMaterialSelection(state.selectedMaterial, directory, filter);
+                if (disposed || state.directory !== directory) return false;
+                if (state.materialFilter !== filter) {
+                    materialsReloadPending = true;
+                    return false;
+                }
+                if (!restored) state.selectedMaterial = null;
+            }
+            const selected = state.selectedMaterial ? state.materialNodes[state.selectedMaterial] : null;
+            if (selected && !selected.isDir && selected.types.includes("md")) {
+                task.spawn(() => reloadMaterialFromDisk(selected.path, false));
+            }
+            state.materialError = "";
+            return true;
+        } catch (error) {
+            if (!disposed && state.directory === directory) {
+                state.materialError = "读取资料目录失败：" + messageOf(error);
+            }
+            return false;
+        } finally {
+            materialsRefreshing = false;
+            if (!disposed && state.directory === directory) {
+                state.materialLoading = false;
+                fire();
+            }
+            if (!disposed && materialsReloadPending) {
+                materialsReloadPending = false;
+                if (state.projectStatus === "enabled") task.spawn(() => refreshMaterials());
+            }
+        }
+    }
+
+    async function loadMaterialDirectory(dirPath) {
+        const directory = state.directory;
+        const node = state.materialNodes[dirPath];
+        if (!node || !node.isDir || node.loaded || state.materialDirLoading[dirPath]) return;
+        state.materialDirLoading[dirPath] = true;
+        fire();
+        try {
+            const insideIgnored = state.materialFilter === "ignored" && (node.blacklisted || node.underIgnored);
+            const mode = insideIgnored ? "ignoredInside" : "normal";
+            const filter = insideIgnored ? "all" : state.materialFilter;
+            const scanned = await scanMaterialDirectory(dirPath, { mode: mode, filter: filter });
+            if (disposed || state.directory !== directory) return;
+            const nodes = state.materialNodes;
+            const target = nodes[dirPath];
+            if (!target) return;
+            const prefix = dirPath + "/";
+            for (const dir of scanned.dirs) {
+                const abs = prefix + dir.path;
+                const dirNode = ensureMaterialDir(nodes, abs, {
+                    blacklisted: dir.blacklisted,
+                    underIgnored: insideIgnored || dir.blacklisted,
+                });
+                dirNode.loaded = false;
+            }
+            const fileUnderIgnored = insideIgnored || !!target.underIgnored || !!target.blacklisted;
+            for (const rel of scanned.files) {
+                const abs = prefix + rel;
+                const info = materialFileInfo(abs);
+                if (info) addMaterialFile(nodes, abs, info, fileUnderIgnored);
+            }
+            target.loaded = true;
+            target.error = "";
+        } catch (error) {
+            const target = state.materialNodes[dirPath];
+            if (target) target.error = "加载目录失败：" + messageOf(error);
+        } finally {
+            delete state.materialDirLoading[dirPath];
+            if (!disposed && state.directory === directory) fire();
+        }
+    }
+
+    function toggleMaterialDir(node) {
+        if (!node || !node.isDir) return;
+        const open = !!state.materialExpanded[node.path];
+        state.materialExpanded[node.path] = !open;
+        fire();
+        if (!open && !node.loaded && !state.materialDirLoading[node.path]) {
+            task.spawn(() => loadMaterialDirectory(node.path));
+        }
+    }
+
+    async function reloadMaterialFromDisk(filePath, silent) {
+        const target = state.materialNodes[filePath];
+        if (!target || target.isDir || !target.types.includes("md")) return false;
+        const directory = state.directory;
+        let text = "";
+        try {
+            const result = await Workspace.ReadFileAsync(filePath);
+            if (!result || typeof result.text !== "string") return false;
+            text = result.text;
+        } catch {
+            return false;
+        }
+        if (disposed || state.directory !== directory) return false;
+        const parsed = meta.parseFrontmatter(text);
+        const body = parsed.body || text;
+        const offset = parsed.lines || 0;
+        const headings = meta.extractHeadings(body).map((heading) => ({
+            level: heading.level,
+            text: heading.text,
+            line: heading.line + offset,
+        }));
+        if (silent && JSON.stringify(state.materialHeadings[filePath] || []) === JSON.stringify(headings)) return false;
+        state.materialHeadings[filePath] = headings;
+        fire();
+        return true;
+    }
+
+    function selectMaterial(path) {
+        const node = state.materialNodes[path];
+        if (!node || node.isDir) return;
+        state.selectedMaterial = path;
+        state.tab = TAB_MATERIALS;
+        fire();
+        if (node.types.includes("md")) task.spawn(() => reloadMaterialFromDisk(path, false));
+    }
+
+    function materialFileVisible(node) {
+        if (!node || node.isDir) return false;
+        const doc = state.docByPath[node.path];
+        if (doc && previewableDoc(doc)) return false;
+        if (state.materialFilter === "ignored") return !!node.underIgnored;
+        if (state.materialFilter !== "all" && !node.types.includes(state.materialFilter)) return false;
+        return true;
+    }
+
+    function materialNodeHasVisible(node) {
+        if (!node) return false;
+        if (!node.isDir) return materialFileVisible(node);
+        if (!node.loaded) return true;
+        for (const childPath of node.children || []) {
+            const child = state.materialNodes[childPath];
+            if (child && materialNodeHasVisible(child)) return true;
+        }
+        return false;
+    }
+
+    function materialFilterOptions() {
+        const defs = [["all", "全部"], ...MATERIAL_TYPES.map((type) => [type, type]), ["ignored", "过滤目录"]];
+        return defs.map(([value, label]) => ({ value: value, label: label }));
+    }
+
+    function setMaterialFilter(value) {
+        const next = value === "all" || value === "ignored" || MATERIAL_TYPES.includes(value) ? value : "all";
+        if (state.materialFilter === next) return;
+        state.materialFilter = next;
+        state.materialExpanded = {};
+        fire();
+        task.spawn(() => refreshMaterials());
+    }
+
+    function renderMaterialRow(view, node, depth) {
+        const indent = 4 + depth * 14;
+        if (node.isDir) {
+            const expanded = !!state.materialExpanded[node.path];
+            const ignored = !!node.blacklisted;
+            return ui.row(
+                {
+                    key: "material-dir-row-" + node.path,
+                    w: "full",
+                    minW: 0,
+                    gap: 4,
+                    align: "center",
+                    radius: 4,
+                    hover: "surface-hover",
+                    pl: indent,
+                    pr: 4,
+                },
+                [
+                    ui.row(
+                        {
+                            key: "material-dir-main-" + node.path,
+                            grow: 1,
+                            shrink: true,
+                            minW: 0,
+                            gap: 4,
+                            align: "center",
+                            px: 4,
+                            py: 6,
+                            role: "button",
+                            label: node.name + (ignored ? " 已忽略目录" : " 目录"),
+                            onPress: view.Handler(() => toggleMaterialDir(node)),
+                        },
+                        [
+                            ui.text(expanded ? "▾" : "▸", {
+                                size: 11,
+                                color: ignored ? "status-warning" : "text-weak",
+                                shrink: false,
+                            }),
+                            ui.text(node.name + "/", {
+                                size: 12,
+                                weight: "semibold",
+                                color: ignored ? "status-warning" : "text-base",
+                                truncate: true,
+                                shrink: true,
+                            }),
+                            ignored ? ui.badge({ text: "已忽略", variant: "neutral", shrink: false }) : null,
+                        ],
+                    ),
+                ],
+            );
+        }
+        const selected = state.selectedMaterial === node.path;
+        return ui.row(
+            {
+                key: "material-row-" + node.path,
+                w: "full",
+                minW: 0,
+                gap: 4,
+                align: "center",
+                radius: 4,
+                hover: "surface-hover",
+                selected: selected,
+                pl: indent,
+                pr: 4,
+            },
+            [
+                ui.col(
+                    {
+                        key: "material-row-main-" + node.path,
+                        grow: 1,
+                        shrink: true,
+                        minW: 0,
+                        px: 4,
+                        py: 6,
+                        gap: 2,
+                        role: "button",
+                        label: node.name,
+                        onPress: view.Handler(() => selectMaterial(node.path)),
+                    },
+                    [
+                        ui.row({ w: "full", minW: 0, gap: 6, align: "center" }, [
+                            ui.text(node.name, TITLE_STYLE),
+                            ui.badge({ text: node.label, variant: "neutral", shrink: false }),
+                        ]),
+                        ui.text(node.path, MONO_MUTED_STYLE, { shrink: true }),
+                    ],
+                ),
+                ui.button({
+                    key: "material-open-" + node.path,
+                    text: "打开",
+                    label: "打开文件",
+                    help: "打开原生文件 tab",
+                    size: "small",
+                    variant: "ghost",
+                    minW: 44,
+                    shrink: false,
+                    onPress: view.Handler(() => openFileInTab(node.path, state.sessionId)),
+                }),
+            ],
+        );
+    }
+
+    function renderMaterialTree(view, parentPath, depth, out) {
+        const parent = state.materialNodes[parentPath];
+        if (!parent) return;
+        const children = (parent.children || [])
+            .map((childPath) => state.materialNodes[childPath])
+            .filter(Boolean)
+            .sort((a, b) => {
+                if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+                return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+            });
+        for (const child of children) {
+            if (child.isDir) {
+                if (!materialNodeHasVisible(child)) continue;
+                out.push(renderMaterialRow(view, child, depth));
+                const expanded = !!state.materialExpanded[child.path];
+                if (!expanded) continue;
+                if (state.materialDirLoading[child.path]) {
+                    out.push(
+                        ui.text("正在加载…", {
+                            key: "material-loading-" + child.path,
+                            size: 11,
+                            color: "text-weak",
+                            pl: 4 + depth * 14 + 16,
+                            py: 2,
+                        }),
+                    );
+                    continue;
+                }
+                if (child.error) {
+                    out.push(
+                        ui.text(child.error, {
+                            key: "material-dir-error-" + child.path,
+                            size: 11,
+                            color: "status-warning",
+                            wrap: true,
+                            pl: 4 + depth * 14 + 16,
+                            py: 2,
+                        }),
+                    );
+                }
+                if (child.loaded) renderMaterialTree(view, child.path, depth + 1, out);
+            } else if (materialFileVisible(child)) {
+                out.push(renderMaterialRow(view, child, depth));
+            }
+        }
+    }
+
+    function manualRefreshMaterials() {
+        if (disposed || !refreshSourceAvailable()) return;
+        task.spawn(() => refreshMaterials());
+    }
+
+    function renderMaterialsPane(view) {
+        if (state.materialLoading && !state.materialLoadedFor) return loadingState("加载资料…");
+        if (state.materialError && !state.materialLoadedFor) return emptyState(state.materialError);
+        const nodes = state.materialNodes;
+        if (!nodes[""]) {
+            return emptyState("这个工作区没有可显示的资料文件。\n支持 md、env、properties、yml、yaml、json 与 Docker 文件。");
+        }
+        const tree = [];
+        renderMaterialTree(view, "", 0, tree);
+        const toolbar = ui.row({ key: "materials-toolbar", w: "full", px: 8, py: 6, gap: 6, align: "center" }, [
+            renderTypeFilterControl(
+                view,
+                "material-type-filter",
+                materialFilterOptions(),
+                state.materialFilter,
+                (value) => setMaterialFilter(value),
+                "类型",
+            ),
+            ui.spacer(),
+            ui.iconButton({
+                key: "material-refresh",
+                icon: "refresh",
+                label: "刷新资料",
+                help: "手动刷新资料",
+                size: "small",
+                disabled: state.materialLoading,
+                onPress: view.Handler(() => manualRefreshMaterials()),
+            }),
+        ]);
+        const children = [toolbar];
+        if (state.materialLoading) {
+            children.push(
+                ui.text("正在刷新资料…", { key: "materials-refreshing", size: 11, color: "text-weak", wrap: true, px: 8, py: 4 }),
+            );
+        }
+        if (state.materialError) {
+            children.push(
+                ui.text(state.materialError, {
+                    key: "materials-error",
+                    size: 11,
+                    color: "status-warning",
+                    wrap: true,
+                    px: 8,
+                    py: 4,
+                }),
+            );
+        }
+        if (!tree.length) {
+            children.push(
+                ui.text("当前筛选下没有资料文件。", { key: "materials-empty", size: 12, color: "text-weak", wrap: true, px: 8, py: 8 }),
+            );
+        } else {
+            children.push(...tree);
+        }
+        const sidebar = ui.col(
+            { key: "materials-list", w: "full", h: "full", minH: 0, scrollY: true, pad: 4, gap: 1 },
+            children,
+        );
+        return renderSplitLayout(view, sidebar, renderMaterialsInfo(view));
+    }
+
+    function renderMaterialsInfo(view) {
+        const node = state.selectedMaterial ? state.materialNodes[state.selectedMaterial] : null;
+        if (!node || node.isDir) return emptyState("选择左侧资料查看详情。");
+        const openButton = ui.button({
+            key: "material-open-detail",
+            text: "打开",
+            label: "打开文件",
+            help: "打开原生文件 tab",
+            size: "small",
+            variant: "ghost",
+            shrink: false,
+            onPress: view.Handler(() => openFileInTab(node.path, state.sessionId)),
+        });
+        if (node.types.includes("md")) {
+            const headings = state.materialHeadings[node.path];
+            return renderMarkdownOutline(
+                view,
+                node.path,
+                headings || [],
+                headings ? "该文件没有标题" : "正在读取标题…",
+                openButton,
+            );
+        }
+        return ui.col(
+            { key: "material-detail-" + node.path, w: "full", h: "full", minH: 0, grow: 1, px: 8, py: 8, gap: 8 },
+            [
+                ui.row({ w: "full", minW: 0, gap: 8, align: "center" }, [
+                    ui.text(node.name, { size: 13, weight: "semibold", color: "text-strong", grow: 1, truncate: true, shrink: true }),
+                    ui.badge({ text: node.label, variant: "neutral", shrink: false }),
+                    openButton,
+                ]),
+                ui.text(node.path, MONO_MUTED_STYLE),
+                ui.text("非 Markdown 文件，点击「打开」用原生文件视图查看。", { size: 12, color: "text-weak", wrap: true }),
+            ],
+        );
+    }
+
     function loadDocsIfNeeded(force) {
         const dir = state.directory;
         if (!dir || state.projectStatus !== "enabled") return;
@@ -1298,6 +2009,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
         loadDocsIfNeeded(false);
         if (state.plansLoadedFor !== dir && !plansRefreshing) task.spawn(() => refreshPlans(false));
+        if (state.tab === TAB_MATERIALS && state.materialLoadedFor !== dir && !materialsRefreshing) {
+            task.spawn(() => refreshMaterials());
+        }
         if (state.tab === TAB_DEBTS) ensureDebtsLoaded();
     }
 
@@ -1428,7 +2142,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (request.topology) {
             state.pending.topology = request.topology;
             state.tab = TAB_CONTRACTS;
-            state.contractPollTicks = 0;
+            state.contractAutoLoadedFor = state.directory;
             if (state.projectStatus === "enabled") task.spawn(() => refreshContractsNow());
         }
         tryPending();
@@ -1493,7 +2207,7 @@ module.exports = plugin.defineWindow((ctx) => {
     ctx.AddPanel({
         id: PANEL,
         title: "项目视图",
-        description: "文档、计划、契约、技术债与拓扑",
+        description: "文档、计划、资料、契约、技术债与拓扑",
         icon: "file-document",
         order: 40,
         wide: true,
@@ -1520,6 +2234,10 @@ module.exports = plugin.defineWindow((ctx) => {
                 state.tab,
                 state.selectedDoc || "",
                 state.selectedPlan || "",
+                state.selectedMaterial || "",
+                state.materialFilter,
+                state.materialLoadedFor || "",
+                state.materialLoading ? "1" : "0",
                 state.contractKey,
                 state.contractsLoaded ? "1" : "0",
                 state.contractLoading ? "1" : "0",
@@ -1877,12 +2595,15 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     function syncCodegraphShared(status) {
-        if (codegraphSyncPromise) return codegraphSyncPromise;
         if (!status || status.status !== "ready" || !status.binPath) {
             return Promise.resolve({ ok: false, error: "CodeGraph 未就绪" });
         }
         const directory = state.directory;
-        codegraphSyncPromise = (async () => {
+        const key = directory + "\n" + status.binPath;
+        const existing = codegraphSyncs.get(key);
+        if (existing) return existing.promise;
+        const entry = { promise: null };
+        entry.promise = (async () => {
             try {
                 const result = await Process.RunAsync({
                     program: status.binPath,
@@ -1898,10 +2619,11 @@ module.exports = plugin.defineWindow((ctx) => {
             } catch (error) {
                 return { ok: false, error: messageOf(error) };
             }
-        })();
-        return codegraphSyncPromise.finally(() => {
-            codegraphSyncPromise = null;
+        })().finally(() => {
+            if (codegraphSyncs.get(key) === entry) codegraphSyncs.delete(key);
         });
+        codegraphSyncs.set(key, entry);
+        return entry.promise;
     }
 
     async function resolveCodegraphStatus() {
@@ -1915,9 +2637,53 @@ module.exports = plugin.defineWindow((ctx) => {
         return status;
     }
 
+    const CONTRACT_REFRESH_TIMEOUT_MS = 2000;
+
+    function contractTimeoutError(stage, startedAt) {
+        const elapsedMs = Math.max(0, Date.now() - startedAt);
+        const error = new Error(`契约刷新超过 2 秒（阶段：${stage}，耗时 ${elapsedMs}ms）`);
+        error.contractTimeout = true;
+        error.stage = stage;
+        error.elapsedMs = elapsedMs;
+        return error;
+    }
+
+    function waitForDeadline(promise, deadline) {
+        return new Promise((resolve) => {
+            let settled = false;
+            const seconds = Math.max(1, Math.ceil((deadline - Date.now()) / 1000));
+            const timer = task.delay(seconds, () => {
+                if (settled) return;
+                settled = true;
+                resolve({ timedOut: true });
+            });
+            Promise.resolve(promise).then(
+                (value) => {
+                    if (settled) return;
+                    settled = true;
+                    try {
+                        task.cancel(timer);
+                    } catch {
+                        // ignore
+                    }
+                    resolve({ timedOut: false, value: value });
+                },
+                (error) => {
+                    if (settled) return;
+                    settled = true;
+                    try {
+                        task.cancel(timer);
+                    } catch {
+                        // ignore
+                    }
+                    resolve({ timedOut: false, error: error });
+                },
+            );
+        });
+    }
+
     function manualRefreshContracts() {
         if (disposed || !refreshSourceAvailable()) return;
-        state.contractPollTicks = 0;
         state.contractKey = "";
         task.spawn(() => refreshContractsNow());
     }
@@ -1925,38 +2691,100 @@ module.exports = plugin.defineWindow((ctx) => {
     async function refreshContractsNow() {
         if (disposed || !refreshSourceAvailable()) return;
         const directory = state.directory;
+        if (contractRefreshBusy && contractRefreshBusy.directory === directory) return;
         const generation = ++generations.contracts;
-        const status = await resolveCodegraphStatus();
-        if (disposed || state.directory !== directory || generations.contracts !== generation) return;
-        if (!status || status.status !== "ready" || !status.dbPath) {
-            if (state.tab === TAB_CONTRACTS) startCodegraphLoad();
-            return;
-        }
-        state.contractSyncing = true;
-        state.contractError = "";
-        fire();
-        const sync = await syncCodegraphShared(status);
-        if (disposed || state.directory !== directory || generations.contracts !== generation) return;
-        if (!sync.ok) {
-            state.contractSyncing = false;
-            state.contractSyncedFor = null;
-            state.contractError = "CodeGraph 同步失败：" + sync.error;
+        const refreshToken = { directory: directory, generation: generation };
+        contractRefreshBusy = refreshToken;
+        const startedAt = Date.now();
+        const deadline = startedAt + CONTRACT_REFRESH_TIMEOUT_MS;
+        let stage = "读取 CodeGraph 状态";
+        try {
+            const status = await resolveCodegraphStatus();
+            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
+            if (Date.now() >= deadline) throw contractTimeoutError(stage, startedAt);
+            if (!status || status.status !== "ready" || !status.dbPath) {
+                if (state.tab === TAB_CONTRACTS) startCodegraphLoad();
+                return;
+            }
+            state.contractSyncing = true;
+            state.contractError = "";
             fire();
-            return;
+            stage = "同步 CodeGraph 索引";
+            const syncOutcome = await waitForDeadline(syncCodegraphShared(status), deadline);
+            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
+            if (syncOutcome.timedOut) throw contractTimeoutError(stage, startedAt);
+            if (syncOutcome.error) throw syncOutcome.error;
+            const sync = syncOutcome.value;
+            if (!sync.ok) {
+                state.contractSyncing = false;
+                state.contractSyncedFor = null;
+                state.contractError = "CodeGraph 同步失败：" + sync.error;
+                fire();
+                return;
+            }
+            state.contractSyncedFor = directory;
+            state.contractKey = "";
+            stage = "加载契约条目";
+            if (Date.now() >= deadline) throw contractTimeoutError(stage, startedAt);
+            await loadContractEntries(true, generation, { deadline: deadline, startedAt: startedAt });
+            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
+            if (Date.now() >= deadline) throw contractTimeoutError(stage, startedAt);
+            state.contractSyncing = false;
+            fire();
+        } catch (error) {
+            if (!error || !error.contractTimeout) {
+                if (!disposed && state.directory === directory && generations.contracts === generation) {
+                    state.contractSyncing = false;
+                    state.contractLoading = false;
+                    state.contractError = "契约刷新失败：" + messageOf(error);
+                    fire();
+                }
+                return;
+            }
+            if (disposed || state.directory !== directory || generations.contracts !== generation) return;
+            state.contractSyncing = false;
+            state.contractLoading = false;
+            state.contractError = error.message;
+            fire();
+            let sessionID = String(state.sessionId || "").trim();
+            if (!sessionID) {
+                try {
+                    const routed = Sessions.Routed();
+                    if (routed && routed.id) sessionID = String(routed.id);
+                } catch {
+                    // no routed session
+                }
+            }
+            if (sessionID) {
+                try {
+                    await callScaffoldRpc(
+                        "notifySlowContract",
+                        {
+                            sessionID,
+                            directory,
+                            elapsedMs: Math.round(error.elapsedMs || Date.now() - startedAt),
+                            stage: error.stage || stage,
+                        },
+                        directory,
+                    );
+                } catch {
+                    // best effort: the UI error is still shown
+                }
+            }
+        } finally {
+            if (contractRefreshBusy === refreshToken) contractRefreshBusy = null;
+            if (!disposed && state.directory === directory && generations.contracts === generation && state.contractSyncing) {
+                state.contractSyncing = false;
+                fire();
+            }
         }
-        state.contractSyncedFor = directory;
-        state.contractKey = "";
-        await loadContractEntries(true, generation);
-        if (disposed || state.directory !== directory || generations.contracts !== generation) return;
-        state.contractSyncing = false;
-        fire();
     }
 
     function contractIssueText(node, issue) {
         return (node ? node.filePath + ":" + node.startLine + " " + node.name + " " : "") + issue.pointer + ": " + issue.message;
     }
 
-    async function loadContractEntries(force, generation) {
+    async function loadContractEntries(force, generation, options) {
         const token = generation === undefined ? generations.contracts : generation;
         const status = state.codegraphStatus;
         if (!status || status.status !== "ready" || !status.dbPath) return;
@@ -1966,14 +2794,30 @@ module.exports = plugin.defineWindow((ctx) => {
         state.contractError = "";
         fire();
         try {
-            const nodes = await codegraph.queryContractNodes(Process, status.dbPath);
+            let nodes;
+            const queryPromise = codegraph.queryContractNodes(Process, status.dbPath);
+            if (options && options.deadline) {
+                const queryOutcome = await waitForDeadline(queryPromise, options.deadline);
+                if (generations.contracts !== token || state.codegraphStatus !== status) return;
+                if (queryOutcome.timedOut) throw contractTimeoutError("加载契约条目", options.startedAt);
+                if (queryOutcome.error) throw queryOutcome.error;
+                nodes = queryOutcome.value;
+            } else {
+                nodes = await queryPromise;
+            }
             if (generations.contracts !== token || state.codegraphStatus !== status) return;
+            if (options && options.deadline && Date.now() >= options.deadline) {
+                throw contractTimeoutError("加载契约条目", options.startedAt);
+            }
             const entries = [];
             const issues = [];
             const seen = new Map();
             const exclude = await readScanExcludePatterns();
+            if (options && options.deadline && Date.now() >= options.deadline) {
+                throw contractTimeoutError("加载契约条目", options.startedAt);
+            }
             for (const node of nodes) {
-                if (scanIgnore.isIgnored(node.filePath, exclude)) continue;
+                if (scanIgnore.isContractIgnored(node.filePath, exclude)) continue;
                 const parsed = contractSchema.parseContractDoc(node.docstring);
                 if (parsed.issues.length) {
                     for (const issue of parsed.issues) issues.push(contractIssueText(node, issue));
@@ -2011,6 +2855,11 @@ module.exports = plugin.defineWindow((ctx) => {
             tryPending();
             if (!state.pending.topology && state.tab === TAB_CONTRACTS) ensureTopologyForSelected();
         } catch (error) {
+            const timedOut =
+                (error && error.contractTimeout) || (options && options.deadline && Date.now() >= options.deadline);
+            if (timedOut) {
+                throw error && error.contractTimeout ? error : contractTimeoutError("加载契约条目", options.startedAt);
+            }
             if (generations.contracts === token && state.codegraphStatus === status) {
                 state.contractError = "读取契约标记失败：" + messageOf(error);
                 state.contractsLoaded = false;
@@ -2170,7 +3019,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 const parent = nodes.get(parentId);
                 const childNode = row.node;
                 if (!parent || !childNode || !childNode.id) continue;
-                if (scanIgnore.isIgnored(childNode.filePath, exclude)) continue;
+                if (scanIgnore.isContractIgnored(childNode.filePath, exclude)) continue;
                 const fromId = direction === "inbound" ? parentId : childNode.id;
                 const toId = direction === "inbound" ? childNode.id : parentId;
                 if (fromId === toId) {
@@ -2267,6 +3116,92 @@ module.exports = plugin.defineWindow((ctx) => {
         const status = state.codegraphStatus;
         if (!status || status.status !== "ready") return;
         if (!state.topologyTree && !state.topologyLoading) task.spawn(() => loadTopology(entry, false));
+    }
+
+    async function readCodegraphDbSignature(dbPath) {
+        try {
+            const result = await Process.RunAsync({
+                program: "sh",
+                args: [
+                    "-c",
+                    'sig() { if [ -e "$1" ]; then stat -f "%m:%z" "$1" 2>/dev/null || stat -c "%Y:%s" "$1" 2>/dev/null || true; fi; }; sig "$1"; sig "$1-wal"',
+                    "sh",
+                    dbPath,
+                ],
+                timeout: 2,
+            });
+            if (!result || !result.ok) return "";
+            return String(result.stdout || "").trim();
+        } catch {
+            return "";
+        }
+    }
+
+    async function refreshSelectedContractDetail() {
+        const entry = selectedContractEntry();
+        const status = state.codegraphStatus;
+        if (!entry || !status || status.status !== "ready" || !status.dbPath || state.topologyLoading) return;
+        const directory = state.directory;
+        const signature = await readCodegraphDbSignature(status.dbPath);
+        if (disposed || state.directory !== directory || state.selectedContract !== entry.key || state.codegraphStatus !== status) return;
+        if (!signature) return;
+        const pollKey = status.dbPath + ":" + signature + ":" + entry.key;
+        if (contractDetailPollKey === pollKey && state.topologyTree) return;
+        let activeEntry = entry;
+        let entryChanged = false;
+        try {
+            const node = await codegraph.queryContractNode(Process, status.dbPath, entry.node && entry.node.id);
+            if (disposed || state.directory !== directory || state.selectedContract !== entry.key || state.codegraphStatus !== status) return;
+            if (node) {
+                const parsed = contractSchema.parseContractDoc(node.docstring);
+                if (parsed.entry) {
+                    const key = contractSchema.contractKey(parsed.entry);
+                    const nodeChanged = JSON.stringify(node) !== JSON.stringify(entry.node || {});
+                    if (key !== entry.key) {
+                        if (state.contractKindFilter !== "all" && state.contractKindFilter !== parsed.entry.kind) {
+                            state.selectedContract = null;
+                            state.topologyTree = null;
+                            state.topologyKey = "";
+                            closeContractPreview();
+                            fire();
+                            return;
+                        }
+                        const duplicate = state.contractEntries.some((item) => item.key === key && item.key !== entry.key);
+                        if (!duplicate) {
+                            const nextEntry = { ...parsed.entry, key: key, node: node };
+                            state.contractEntries = state.contractEntries.map((item) => (item.key === entry.key ? nextEntry : item));
+                            state.selectedContract = key;
+                            activeEntry = nextEntry;
+                            entryChanged = true;
+                        }
+                    } else if (nodeChanged) {
+                        const nextEntry = { ...parsed.entry, key: key, node: node };
+                        state.contractEntries = state.contractEntries.map((item) => (item.key === entry.key ? nextEntry : item));
+                        activeEntry = nextEntry;
+                        entryChanged = true;
+                    }
+                }
+            }
+        } catch {
+            return;
+        }
+        let graph;
+        try {
+            const exclude = await readScanExcludePatterns();
+            graph = await buildTopologyGraph(status, activeEntry, exclude);
+        } catch {
+            return;
+        }
+        if (disposed || state.directory !== directory || state.selectedContract !== activeEntry.key || state.codegraphStatus !== status) return;
+        contractDetailPollKey = status.dbPath + ":" + signature + ":" + activeEntry.key;
+        const graphChanged = JSON.stringify(state.topologyTree || null) !== JSON.stringify(graph);
+        if (graphChanged) {
+            state.topologyTree = graph;
+            state.topologyKey = status.dbPath + ":" + String(status.updatedAt || 0) + ":" + activeEntry.key;
+            state.topologyError = "";
+        }
+        if (!graphChanged && !entryChanged) return;
+        fire();
     }
 
     function renderContractDetail(view, entry) {
@@ -3733,6 +4668,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 badge: state.plans.length > 0 ? String(state.plans.length) : undefined,
             },
             {
+                id: TAB_MATERIALS,
+                label: "资料",
+                icon: "file-document",
+            },
+            {
                 id: TAB_CONTRACTS,
                 label: "契约",
                 icon: "code",
@@ -3763,10 +4703,11 @@ module.exports = plugin.defineWindow((ctx) => {
                         event.value === TAB_DOCS ||
                         event.value === TAB_CONTRACTS ||
                         event.value === TAB_PLANS ||
+                        event.value === TAB_MATERIALS ||
                         event.value === TAB_DEBTS
                     ) {
                         state.tab = event.value;
-                        activateTabSurface();
+                        reloadTabOnEntry(event.value);
                         fire();
                     }
                 }),
@@ -3794,6 +4735,7 @@ module.exports = plugin.defineWindow((ctx) => {
         let body;
         if (activeTab === TAB_DOCS) body = renderDocPane(view, props);
         else if (activeTab === TAB_PLANS) body = renderPlansPane(view, props);
+        else if (activeTab === TAB_MATERIALS) body = renderMaterialsPane(view);
         else if (activeTab === TAB_CONTRACTS) body = renderContractsPane(view);
         else body = renderDebtsPane(view);
 

@@ -1,8 +1,9 @@
 // Plugin-native technical debt tools: list/add/update/remove entries in docs/TECH-DEBT.json.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { writeFileAtomicallyInside } from './safe-file.js';
 
 const require = createRequire(import.meta.url);
 const debtSchema = require('../gui/debt-schema.js');
@@ -84,9 +85,7 @@ function validateOrThrow(doc) {
 
 function writeDoc(root, doc) {
     validateOrThrow(doc);
-    const abs = debtFile(root);
-    mkdirSync(path.dirname(abs), { recursive: true });
-    writeFileSync(abs, formatJson(doc) + '\n', 'utf8');
+    writeFileAtomicallyInside(root, debtFile(root), formatJson(doc) + '\n');
 }
 
 function ensureItems(doc) {

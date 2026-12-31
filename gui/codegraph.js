@@ -49,6 +49,18 @@ async function queryContractNodes(Process, dbPath) {
     return rows.map((row) => ({ ...mapNodeRow(row), docstring: row.docstring || "" }));
 }
 
+async function queryContractNode(Process, dbPath, nodeId) {
+    if (!nodeId) return null;
+    const rows = await runSql(
+        Process,
+        dbPath,
+        "SELECT id, kind, name, qualified_name, language, signature, return_type, visibility, is_exported, start_line, end_line, file_path, docstring " +
+            "FROM nodes WHERE id = " + sqlQuote(nodeId) + " LIMIT 1",
+    );
+    const row = rows && rows[0];
+    return row ? { ...mapNodeRow(row), docstring: row.docstring || "" } : null;
+}
+
 async function queryCallsOut(Process, dbPath, nodeIds, limit) {
     const ids = (nodeIds || []).filter(Boolean);
     if (!ids.length) return [];
@@ -88,6 +100,7 @@ async function queryCallsIn(Process, dbPath, nodeIds, limit) {
 module.exports = {
     CODE_EXT_RE,
     queryContractNodes,
+    queryContractNode,
     queryCallsOut,
     queryCallsIn,
 };

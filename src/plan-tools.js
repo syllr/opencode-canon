@@ -1,9 +1,10 @@
 // Plugin-native plan tools: list, read, write and remove Markdown ~/.opencode/plan files.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { writeFileAtomicallyInside } from './safe-file.js';
 
 const require = createRequire(import.meta.url);
 const meta = require('../gui/meta.js');
@@ -227,8 +228,7 @@ export function registerPlanTools(ctx, root) {
                         throw new Error("目标计划不属于当前工作区，不能覆盖：" + name);
                     }
                 }
-                mkdirSync(planDirectory(), { recursive: true });
-                writeFileSync(planPath(name), text.endsWith("\n") ? text : text + "\n", "utf8");
+                writeFileAtomicallyInside(planDirectory(), planPath(name), text.endsWith("\n") ? text : text + "\n");
                 return { content: "已写入 " + name };
             },
         });

@@ -81,6 +81,8 @@ const DEFAULT_IGNORE_DIRS = new Set([
 
 const DEFAULT_IGNORE_SEGMENT_RES = [/\.egg-info$/, /^cmake-build-/, /^bazel-/];
 
+const CONTRACT_IGNORE_DIRS = new Set(["node_modules", ".git", "target", "dist", "build", "out"]);
+
 function normalizePath(value) {
     return String(value || "")
         .replace(/\\/g, "/")
@@ -88,11 +90,11 @@ function normalizePath(value) {
         .replace(/^\/+/, "");
 }
 
-function hasDefaultIgnoreSegment(segments) {
+function hasDefaultIgnoreSegment(segments, dirs = DEFAULT_IGNORE_DIRS, segmentRes = DEFAULT_IGNORE_SEGMENT_RES) {
     for (const segment of segments) {
         if (!segment) continue;
-        if (DEFAULT_IGNORE_DIRS.has(segment)) return true;
-        if (DEFAULT_IGNORE_SEGMENT_RES.some((re) => re.test(segment))) return true;
+        if (dirs.has(segment)) return true;
+        if (segmentRes.some((re) => re.test(segment))) return true;
     }
     return false;
 }
@@ -165,40 +167,6 @@ function compileCached(raw) {
     return COMPILE_CACHE.get(key);
 }
 
-function parseGitignore(text) {
-    const out = [];
-    for (const rawLine of String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
-        const line = rawLine.replace(/\s+$/, "");
-        if (!line || line.startsWith("#")) continue;
-        out.push(line);
-    }
-    return out;
-}
-
-function scopePatterns(patterns, baseDir) {
-    const base = normalizePath(baseDir).replace(/\/+$/, "");
-    if (!base) return (patterns || []).slice();
-    const out = [];
-    for (const raw of patterns || []) {
-        const text = String(raw || "").trim();
-        if (!text) continue;
-        let prefix = "";
-        let pattern = text;
-        if (pattern.startsWith("!")) {
-            prefix = "!";
-            pattern = pattern.slice(1);
-        }
-        if (pattern.startsWith("/")) {
-            out.push(prefix + base + "/" + pattern.slice(1));
-            continue;
-        }
-        const withoutTrailingSlash = pattern.replace(/\/+$/, "");
-        if (withoutTrailingSlash.includes("/")) out.push(prefix + base + "/" + pattern);
-        else out.push(prefix + base + "/**/" + pattern);
-    }
-    return out;
-}
-
 function parseExcludePatterns(text) {
     try {
         const parsed = JSON.parse(String(text || "").replace(/^\uFEFF/, ""));
@@ -212,11 +180,11 @@ function parseExcludePatterns(text) {
     }
 }
 
-function isIgnored(filePath, patterns) {
+function isIgnoredBy(filePath, patterns, dirs, segmentRes) {
     const normalized = normalizePath(filePath);
     if (!normalized) return false;
     const segments = normalized.split("/").filter(Boolean);
-    if (hasDefaultIgnoreSegment(segments)) return true;
+    if (hasDefaultIgnoreSegment(segments, dirs, segmentRes)) return true;
     const list = Array.isArray(patterns) ? patterns : [];
     let ignored = false;
     for (const raw of list) {
@@ -233,11 +201,14 @@ function isIgnored(filePath, patterns) {
     return ignored;
 }
 
+function isContractIgnored(filePath, patterns) {
+    return isIgnoredBy(filePath, patterns, CONTRACT_IGNORE_DIRS, []);
+}
+
 module.exports = {
     DEFAULT_IGNORE_DIRS,
+    CONTRACT_IGNORE_DIRS,
     normalizePath,
     parseExcludePatterns,
-    parseGitignore,
-    scopePatterns,
-    isIgnored,
+    isContractIgnored,
 };

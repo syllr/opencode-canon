@@ -145,6 +145,8 @@ export default {
     let disposed = false;
     let syncTask = null;
     let syncAgain = false;
+    let syncRetryTimer = null;
+    let syncFailures = 0;
     let codegraphStarted = false;
     let projectState = await readState(ctx, root);
 
@@ -256,14 +258,29 @@ export default {
         syncAgain = true;
         return syncTask;
       }
+      if (syncRetryTimer) {
+        clearTimeout(syncRetryTimer);
+        syncRetryTimer = null;
+      }
       syncTask = (async () => {
         try {
           do {
             syncAgain = false;
             await syncFeatures();
           } while (syncAgain && !disposed);
-        } catch {
-          // transient registration error: next state change retries
+          syncFailures = 0;
+        } catch (error) {
+          syncFailures += 1;
+          const message = error && error.message ? error.message : String(error);
+          console.error(`[opencode-canon] 同步插件功能失败：${message}`);
+          if (!disposed) {
+            const delay = Math.min(30000, 1000 * 2 ** Math.min(5, syncFailures - 1));
+            syncRetryTimer = setTimeout(() => {
+              syncRetryTimer = null;
+              if (!disposed) void requestSync();
+            }, delay);
+            if (typeof syncRetryTimer.unref === 'function') syncRetryTimer.unref();
+          }
         } finally {
           syncTask = null;
           if (syncAgain && !disposed) requestSync();
@@ -350,6 +367,32 @@ export default {
                 throw error;
               }
             },
+            notifySlowContract: async (input) => {
+              const sessionID = typeof input?.sessionID === 'string' ? input.sessionID.trim() : '';
+              if (!sessionID || typeof ctx.session?.synthetic !== 'function') return { sent: false };
+              const elapsedMs = Math.max(0, Math.round(Number(input?.elapsedMs) || 0));
+              const stage = typeof input?.stage === 'string' && input.stage.trim() ? input.stage.trim() : '契约刷新';
+              const directory = typeof input?.directory === 'string' && input.directory.trim() ? input.directory.trim() : root;
+              const text = [
+                '契约刷新超过 2 秒，已中止本次加载。',
+                `耗时：${elapsedMs}ms；阶段：${stage}`,
+                `项目：${directory}`,
+                '',
+                '请分析契约刷新超过 2 秒的原因：检查项目根目录 codegraph.json 的 exclude/include/includeIgnored/extensions 配置与 CodeGraph 索引范围，找出应排除或调整的目录与配置；先向用户说明原因并给出配置修改方案，得到用户明确同意后，再调用 tools.codegraph.config_update 修改配置并重建索引。不要未经用户同意直接修改配置。',
+              ].join('\n');
+              try {
+                await ctx.session.synthetic({
+                  sessionID,
+                  text,
+                  description: '契约刷新超过 2 秒，请分析 CodeGraph 配置',
+                  metadata: { displayText: '契约刷新超过 2 秒，请分析 CodeGraph 配置' },
+                  resume: true,
+                });
+                return { sent: true };
+              } catch {
+                return { sent: false };
+              }
+            },
           }),
         );
       } catch {
@@ -376,6 +419,10 @@ export default {
 
     return async () => {
       disposed = true;
+      if (syncRetryTimer) {
+        clearTimeout(syncRetryTimer);
+        syncRetryTimer = null;
+      }
       if (syncTask) {
         try {
           await syncTask;

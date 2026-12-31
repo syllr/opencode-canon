@@ -122,12 +122,6 @@ async function findExistingBinary(home) {
     codegraphBinPath(home),
     join(home, '.omo', 'codegraph', 'bin', process.platform === 'win32' ? 'codegraph.cmd' : 'codegraph'),
   ];
-  try {
-    const result = execFileSync('which', ['codegraph'], { encoding: 'utf8', timeout: 3000 }).trim();
-    if (result) candidates.push(result);
-  } catch {
-    // not on PATH
-  }
   for (const candidate of candidates) {
     if ((await isExecutable(candidate)) && binaryVersionMatches(candidate)) return candidate;
   }

@@ -32,10 +32,12 @@ function listDocFiles(root) {
             return;
         }
         for (const entry of entries) {
-            if (entry.name === 'assets' || entry.name === 'node_modules' || entry.name === '.git') continue;
+            if (entry.name === 'node_modules' || entry.name === '.git') continue;
             const full = path.join(dir, entry.name);
-            if (entry.isDirectory()) walk(full);
-            else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+            if (entry.isDirectory()) {
+                if (path.relative(root, full).replaceAll('\\', '/') === 'docs/L2/assets') continue;
+                walk(full);
+            } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
                 out.push(path.relative(root, full).replaceAll('\\', '/'));
             }
         }

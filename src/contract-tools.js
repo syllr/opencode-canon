@@ -1,11 +1,12 @@
 // Plugin-native contract tools: scan candidates, inspect symbols, set or remove @contract annotations.
 
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { codegraphEnv, readCodeGraphStatus } from './codegraph.js';
+import { assertWritableTargetInside, writeFileAtomicallyInside } from './safe-file.js';
 
 const require = createRequire(import.meta.url);
 const contractSchema = require('../gui/contract-schema.js');
@@ -689,6 +690,7 @@ export function registerContractTools(ctx, root) {
                 const rel = normalizeRel(root, input && input.path);
                 const abs = path.join(root, rel);
                 if (!existsSync(abs) || statSync(abs).isDirectory()) throw new Error("目标必须是已存在的源文件：" + rel);
+                assertWritableTargetInside(root, abs);
                 const contractLines = buildContractDoc(input);
                 const prepared = await prepareCodeGraph(root);
                 if (prepared.message) return { content: prepared.message };
@@ -701,7 +703,7 @@ export function registerContractTools(ctx, root) {
                 const node = resolveTargetNode(nodes, input);
                 const text = readFileSync(abs, "utf8");
                 const next = applyContractToSource(text, node, contractLines, rel);
-                writeFileSync(abs, next, "utf8");
+                writeFileAtomicallyInside(root, abs, next);
                 const afterSync = await syncCodeGraph(prepared.status, root);
                 const note = afterSync.ok ? "" : "（CodeGraph 同步失败：" + afterSync.error + "）";
                 return {
@@ -730,6 +732,7 @@ export function registerContractTools(ctx, root) {
                 const rel = normalizeRel(root, input && input.path);
                 const abs = path.join(root, rel);
                 if (!existsSync(abs) || statSync(abs).isDirectory()) throw new Error("目标必须是已存在的源文件：" + rel);
+                assertWritableTargetInside(root, abs);
                 const prepared = await prepareCodeGraph(root);
                 if (prepared.message) return { content: prepared.message };
                 let nodes = [];
@@ -744,7 +747,7 @@ export function registerContractTools(ctx, root) {
                 if (!result.removed) {
                     return { content: rel + ":" + node.startLine + " " + node.name + " 没有 @contract 标记，未修改" };
                 }
-                writeFileSync(abs, result.text, "utf8");
+                writeFileAtomicallyInside(root, abs, result.text);
                 const afterSync = await syncCodeGraph(prepared.status, root);
                 const note = afterSync.ok ? "" : "（CodeGraph 同步失败：" + afterSync.error + "）";
                 return { content: "已删除 " + rel + ":" + node.startLine + " " + node.name + " 的 @contract 标记" + note };
