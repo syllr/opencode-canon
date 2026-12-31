@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 检查仓库内 AGENTS.md：标记、篇幅、链接与锚点、跨文件重复、必检目录；可选检查变更目录是否同步更新。
+// 检查仓库内 AGENTS.md：标记、篇幅、链接与锚点、跨文件重复、必检目录；跳过嵌套 Git 仓库与 docs/AGENTS.md 标记要求。
 // 用法：node check-agents.mjs [--root <dir>] [--changed] [--require <glob>]...
 // 必检目录也可写在项目根 AGENTS.md 的注释里：<!-- agent-guide:require: modules/*/* src/packages/* -->
 import { execFileSync } from 'node:child_process'
@@ -25,8 +25,10 @@ function walkAgents(dir, out = []) {
     if (IGNORE_DIRS.has(name)) continue
     const full = join(dir, name)
     const stat = statSync(full)
-    if (stat.isDirectory()) walkAgents(full, out)
-    else if (name === 'AGENTS.md') out.push(full)
+    if (stat.isDirectory()) {
+      if (existsSync(join(full, '.git'))) continue
+      walkAgents(full, out)
+    } else if (name === 'AGENTS.md') out.push(full)
   }
   return out
 }
@@ -35,6 +37,7 @@ function walkDirs(dir, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || IGNORE_DIRS.has(entry.name) || entry.name.startsWith('.')) continue
     const full = join(dir, entry.name)
+    if (existsSync(join(full, '.git'))) continue
     out.push(full)
     walkDirs(full, out)
   }
@@ -112,12 +115,14 @@ for (const file of files) {
   const text = contents.get(file)
   const lines = text.split('\n')
   if (file !== rootFile) {
-    const begin = text.indexOf('<!-- agent-guide:begin -->')
-    const end = text.indexOf('<!-- agent-guide:end -->')
-    if (begin === -1 || end === -1 || end < begin) errors.push(`${rel}: 缺少成对的 agent-guide 标记`)
-    else {
-      const blockLines = text.slice(begin, end).split('\n').length
-      if (blockLines > MAX_BLOCK_LINES) errors.push(`${rel}: 标记块 ${blockLines} 行，超过上限 ${MAX_BLOCK_LINES}`)
+    if (rel !== 'docs/AGENTS.md') {
+      const begin = text.indexOf('<!-- agent-guide:begin -->')
+      const end = text.indexOf('<!-- agent-guide:end -->')
+      if (begin === -1 || end === -1 || end < begin) errors.push(`${rel}: 缺少成对的 agent-guide 标记`)
+      else {
+        const blockLines = text.slice(begin, end).split('\n').length
+        if (blockLines > MAX_BLOCK_LINES) errors.push(`${rel}: 标记块 ${blockLines} 行，超过上限 ${MAX_BLOCK_LINES}`)
+      }
     }
     if (lines.length > MAX_TOTAL_LINES) errors.push(`${rel}: 总行数 ${lines.length}，超过上限 ${MAX_TOTAL_LINES}`)
   }

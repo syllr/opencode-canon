@@ -1,26 +1,28 @@
 ---
 name: domain-modeling
-description: "维护领域模型文档（docs/L2/DOMAIN-MAP.json、各业务域 docs/L2/<域>/DOMAIN.json）、统一术语 GLOSSARY.json 与架构决策 ADR（docs/adr/）。写/更新领域模型、聚合根、不变量、状态机、领域事件、跨域术语或记录架构决策时用。域名与目录名保持一致；领域模型与业务、架构、数据模型对齐时用。"
+description: "维护领域模型文档（各业务域 docs/L2/<域>/DOMAIN.md）、统一术语 docs/GLOSSARY.md 与架构决策 ADR（docs/adr/）。写/更新领域模型、职责边界、业务规则、领域事件、跨域术语或记录架构决策时用。域名与目录名保持一致；领域模型与业务、架构、数据模型对齐时用。"
 ---
 
 # domain-modeling — 领域模型、术语与决策
 
 ## 管辖区
 
-- `docs/L2/DOMAIN-MAP.json`（type `domain-map`）：业务域清单（`key` 为域目录名）、类型（核心/支撑/通用）、职责、核心聚合、域间依赖与模块关系；复杂映射图用 archify HTML 资产放 `docs/L2/assets/`。
-- `docs/L2/<域>/DOMAIN.json`（type `domain`）：按聚合根分章，每个聚合只写职责边界、简短业务规则、状态语义（states + transitions）与领域事件；不写属性表、类图、方法级领域操作表与载荷细节。域名目录名与代码包名一致。
-- `docs/GLOSSARY.json`（type `glossary`）：只放术语，不放规范/设计/spec；术语有定义与别名，跨上下文撞名时逐上下文写清含义。
+- `docs/L2/<域>/DOMAIN.md`（type `domain`）：按业务域成篇，有明确域级边界时可在 `## 聚合` 前写 `## 边界说明`；每个聚合只写职责边界、业务规则（用 Markdown 有序列表编号）与领域事件；状态语义归对应域 `DATA-MODEL.md` 的模型下；不写属性表、类图、方法级领域操作表与载荷细节。域名目录名与代码包名一致。
+- `docs/GLOSSARY.md`（type `glossary`）：只放术语，不放规范/设计/spec；术语有定义与别名，跨上下文撞名时逐上下文写清含义。
 - `docs/adr/NNNN-<slug>.md`：只记录真正重要的架构决策，保持 Markdown。
+- 业务域地图（`docs/L2/architecture/domain-relations.md`）归 `project-docs` 架构分支手写维护，不由 `DOMAIN.md` 派生。
 
 ## 流程
 
-1. **先读模板**：`assets/domain-map.template.json`（总文档）、`assets/domain.template.json`（域文档）；GLOSSARY 用 `assets/glossary.template.json`，ADR 用 `assets/adr.template.md`。字段骨架以模板为准；2 空格缩进、稳定顺序、不留占位。
-2. 扫描目标位置与既有文档，保留仍有效的事实；读 L1 `BUSINESS.json` / `CAPABILITY.json`、相关代码（File:Line）、架构与数据模型事实；不臆造对象。
-3. 先定业务域边界与域间关系，再按每个业务域生成/更新 `DOMAIN.json`；聚合数量应与数据模型（一个聚合一个数据模型）对齐。
-4. 每个聚合的职责边界、关键规则、状态语义与领域事件必须能回到代码或上游文档；跨聚合只按标识引用，不复制字段定义。
-5. 术语：跨域会撞名或同义不同名的术语才进 `GLOSSARY.json`；单域术语写在该域 `DOMAIN.json`；`DOMAIN-MAP.json` 的模块关系表迁出模块关系事实，不再重复维护。
-6. 业务域新增/删除/合并时同步 `DOMAIN-MAP.json` 的清单、依赖与各域目录；同步数据模型、架构模块与业务能力引用。
-7. 完成后按模板与 schema 校验核对；机械检查用 `/docs-check`；不自动 commit / push。
+1. **先读模板**：域、术语与 ADR 模板在本 skill 的 `assets/domain.template.md`、`assets/glossary.template.md`、`assets/adr.template.md`。`DOMAIN.md` / `GLOSSARY.md` 的 frontmatter 只写 `type` 与 `title`；`ADR` 按 `assets/adr.template.md` 使用 `状态` / `日期` 字段；正文用标题、表格、列表与 Mermaid 代码块；不写 JSON。
+2. 扫描目标位置与既有文档，保留仍有效的事实；读 L1 `docs/L1/business/*.md`、相关代码（File:Line）、架构与数据模型事实；不臆造对象。
+3. 先定业务域边界与域间依赖，再按每个业务域生成/更新 `DOMAIN.md`；聚合数量应与数据模型（一个聚合一个数据模型）对齐。
+4. 每个聚合的职责边界、关键规则与领域事件必须能回到代码或上游文档；跨聚合只按标识引用，不复制字段定义。
+5. 术语：跨域会撞名或同义不同名的术语才进 `docs/GLOSSARY.md`；单域术语写在该域 `DOMAIN.md`。
+6. 领域事件写实际业务事实，格式 `- {事件名}：{触发时机与结果}`，来源只取状态迁移、业务规则中的关键状态变化与对外业务结果，不写技术消息与内部步骤；无事件的聚合省略 `#### 领域事件` 整节，不写「无」，但每个业务域至少要有实际领域事件。
+7. 业务域新增/删除/合并时同步各域目录；同步数据模型、架构模块与业务能力引用；不另建其他地图文件。
+8. 完成后按模板核对；内容文档直接用普通文本文件读写（需要清单时列 `docs/**/*.md`）；不自动 commit / push。
+9. 向用户确认或汇报文档生成、更新、清理时，用自然语言说明业务域、文档路径、聚合/术语改动要点与流程，不贴 Markdown 原文；用户明确确认前不写入。
 
 ## ADR 规则
 
@@ -31,9 +33,9 @@ description: "维护领域模型文档（docs/L2/DOMAIN-MAP.json、各业务域 
 
 ## 完成判定
 
-- `DOMAIN-MAP.json` 的业务域清单、依赖关系与各域目录实际存在的 `DOMAIN.json` 一一对应；`key` 与目录名一致；类型与依赖方向与业务/架构一致。
-- 每份 `DOMAIN.json` 按聚合输出规则、状态语义与领域事件，无属性/操作明细等模板外内容；状态迁移带 `fromLabel`/`toLabel` 与触发条件。
-- `GLOSSARY.json` 只有术语；不再保留已迁出的模块关系表。
+- 每个业务域目录均有 `DOMAIN.md`；域目录名与代码包名、业务域 key 一致；领域模型与业务、架构、数据模型一致。
+- 每份 `DOMAIN.md` 有域级边界时在 `## 聚合` 前写 `## 边界说明`；按聚合输出有序列表业务规则与领域事件，无状态语义、属性/操作明细等模板外内容；领域事件为 `- {事件名}：{触发时机与结果}` 的实际业务事实，不出现「无」占位，整个域至少有一条事件；状态语义在对应域 `DATA-MODEL.md` 的模型下（状态迁移带起始/目标标签与触发条件）。
+- `docs/GLOSSARY.md` 只有术语。
 - ADR 满足三条件、编号连续、状态合法，supersede 链接双向可查。
 
 ## 边界

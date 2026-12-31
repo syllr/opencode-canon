@@ -1,13 +1,19 @@
 # 内置 skills
 
-由 `opencode-scaffold` server 插件通过 `ctx.skill.transform` 注册，随插件版本走。
+由 `opencode-canon` server 插件通过 `ctx.skill.transform` 注册，随插件版本走。
 
-- `project-docs`：业务（L1）、架构（L2）、数据模型（L2）与文档对齐；模板在 `project-docs/assets/`。
-- `domain-modeling`：`DOMAIN-MAP.json` / `DOMAIN.json`、`GLOSSARY.json`、`docs/adr/`；模板在 `domain-modeling/assets/`（JSON 文档模板）与 `adr.template.md`。
-- `archify`：复杂关系图生成（上游 tt-a1i/archify 3.5.0，Apache-2.0），产物为自包含离线 HTML + 源 JSON，来源说明见 `archify/UPSTREAM.md`。
-- `agent-guide`：子目录 `AGENTS.md` 与 `check-agents.mjs`；模板在 `agent-guide/assets/`。
-- `grilling`：分轮追问方法（设计树 / frontier / 推荐答案 / 确认前不动手），`grill` 档位与下面两个 skill 的方法来源。
-- `grill-me`：手动入口（`disable-model-invocation: true`），任何档位下显式触发 `grilling`。
+- `project-docs`：业务、角色、架构、流程、数据模型与文档对齐；business / role / architecture / data-model / flow 模板在 `project-docs/assets/`，domain / glossary 模板在 `domain-modeling/assets/`（接口契约改用代码文档注释 `@contract`，不在 docs 文档中）。
+- `contract`：通过 `tools.contract.scan` / `inspect` / `set` / `remove` 维护代码 `@contract` 标记（扫描候选、检查状态、打上或删除 inbound/outbound/job 标签）；契约页签只读 CodeGraph，不维护契约 JSON。
+- `review` / `audit` / `debt`：`review` 审查当前改动、`audit` 全仓审计（固定分组 + 四段式中文报告，只读，不写单测），`debt` 通过 `tools.debt.*` 查看/记录/清理 `docs/TECH-DEBT.json` 技术债清单（字段固定，不写源码注释）。
+- `code-clean`：配置或运行项目自己的 lint/formatter/typecheck 规则。识别语言与已有质量配置后优先复用项目命令；缺配置时先给最小方案、经用户确认后再写配置；不自动安装依赖、不替换已有工具（Go/Java/Python/JS+TS 细则在 `references/`）。
+- `domain-modeling`：各域 `DOMAIN.md`、`docs/GLOSSARY.md`、`docs/adr/`；域、术语与 ADR 模板在 `domain-modeling/assets/`。
+- `agent-guide`：子目录 `AGENTS.md` 与 `check-agents.mjs`；模板在 `agent-guide/assets/`；`docs/AGENTS.md` 归 `project-docs`，不要求 `agent-guide` 标记。
+- `grilling`：分轮追问方法（设计树 / frontier / 推荐答案 / 确认前不动手），`确认` 档与下面两个 skill 的方法来源。
+- `grill-me`：手动入口（`metadata.opencode/autoinvoke: false`），任何档位下显式触发 `grilling`。
 - `grill-with-docs`：手动入口，`grilling` + `domain-modeling` 组合，追问后把术语 / 决策写入 GLOSSARY / ADR。
+- `analyze-module-relations`：轻量分析同层 DDD 关系（短说明 + `scripts/extract-relations.mjs` 确定性提取候选），更新 `architecture/domain-relations.md` 的域间关系。
+- `plan-add` / `plan-edit` / `plan-manage` / `plan-tidy`：全局 `~/.opencode/plan/` Markdown 计划的新建、维护、管理与整理（按计划 frontmatter 的 `project` 归属项目，插件只列当前项目的计划）；读写与删除走插件 `tools.plan.list` / `read` / `write` / `remove` 工具；frontmatter 保留 `template: opencode-canon/plan` + `project`，任务用 `[ ]/[~]/[x]/[-]` 标记；写文件前先用自然语言说明计划的归属、文件名、章节/任务流程与改动要点（不贴 Markdown 原文），停下等待用户明确确认。
 
-`project-docs` 的模板与 `domain-modeling` 的领域模板源自 workaide 文档体系；`agent-guide` 由 workaide 版本泛化（必检目录改为参数化）。`grilling` 系列源自 [mattpocock/skills](https://github.com/mattpocock/skills)（MIT，许可证见 `grilling/LICENSE`）。各 skill 的职责边界以各自 SKILL.md 为准。
+文档与计划给用户确认或汇报时均用自然语言说明安排与改动流程，不贴 JSON/Markdown 原文，确认后再写入。
+
+`project-docs` 的模板与 `domain-modeling` 的领域模板源自 workaide 文档体系；文档正文使用 Markdown + Mermaid；`agent-guide` 由 workaide 版本泛化（必检目录改为参数化）。`grilling` 系列源自 [mattpocock/skills](https://github.com/mattpocock/skills)（MIT，许可证见 `grilling/LICENSE`）。`review` / `audit` 与规则提示词蒸馏自 [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)（MIT）。各 skill 的职责边界以各自 SKILL.md 为准。

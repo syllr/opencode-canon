@@ -1,13 +1,13 @@
 ---
 name: agent-guide
-description: "维护各子目录的 AGENTS.md（常驻规则 + 索引：定位、约定、易错点、红线，可选命令/入口/代码风格）。新增、更新或精简某个子目录的 AGENTS.md 时用：先读模板，再向上读父目录链、向下读子目录，判断每条规则该放父级还是本级，写完双向对齐并跑检查脚本。根 AGENTS.md 是项目宪法，不参与本 skill。"
+description: "维护各子目录的 AGENTS.md（常驻规则 + 索引：定位、约定、易错点、红线，可选命令/入口/代码风格）。新增、更新或精简某个子目录的 AGENTS.md 时用：先读模板，再向上读父目录链、向下读子目录，判断每条规则该放父级还是本级，写完双向对齐并跑检查脚本。根 AGENTS.md 是项目宪法，不参与本 skill；`docs/AGENTS.md` 归 `project-docs`，也不参与本 skill。"
 ---
 
 # agent-guide — 子目录 AGENTS.md
 
 ## 定位
 
-为项目内各子目录生成、更新与精简 `AGENTS.md`：只写常驻原则、边界、红线、常见坑与入口索引。章节骨架以 `assets/AGENTS.template.md` 为准；本文件写内容筛选与归属规则。根 `AGENTS.md` 是项目宪法，不参与本 skill。
+为项目内各子目录生成、更新与精简 `AGENTS.md`：只写常驻原则、边界、红线、常见坑与入口索引。章节骨架以 `assets/AGENTS.template.md` 为准；本文件写内容筛选与归属规则。根 `AGENTS.md` 是项目宪法，不参与本 skill；`docs/AGENTS.md` 内容归 `project-docs`，不要求 `agent-guide` 标记，也不由本 skill 改写。
 
 ## 工作流
 
@@ -62,6 +62,6 @@ node <skill>/assets/check-agents.mjs [--root <dir>] [--changed] [--require <glob
 
 ## 边界
 
-- 只写各子目录的 `AGENTS.md`；根 `AGENTS.md` 是项目宪法，不改。
+- 只写各子目录的 `AGENTS.md`（`docs/AGENTS.md` 除外，归 `project-docs`）；根 `AGENTS.md` 是项目宪法，不改。
 - 环境专属内容写同目录 `ENVIRONMENT.md` 或项目自己的约定，不塞进 `AGENTS.md`。
 - 新增只处理用户指定的目录，不自动扫全项目；更新只处理既有子 `AGENTS.md`。

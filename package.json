@@ -1,15 +1,17 @@
 {
-  "name": "opencode-scaffold",
+  "name": "opencode-canon",
   "version": "0.1.0",
-  "description": "Project engineering scaffold plugin for OpenCode: documentation skills, templates, and deterministic docs checks.",
+  "description": "OpenCode Canon: project engineering standards, Markdown docs/plan/contract/debt tools, and workbench panel.",
   "type": "module",
   "main": "src/plugin.js",
   "exports": {
     ".": "./src/plugin.js",
+    "./rpc": "./src/rpc.js",
     "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "index.js",
+    "assets",
     "src",
     "gui",
     "rules",
@@ -20,7 +22,7 @@
     "opencode",
     "opencode-plugin",
     "docs",
-    "scaffold"
+    "canon"
   ],
   "license": "MIT"
 }

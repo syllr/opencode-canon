@@ -1,7 +1,7 @@
-id = "opencode-scaffold"
-name = "OpenCode Scaffold"
-version = "0.0.1"
+id = "opencode-canon"
+name = "OpenCode Canon"
+version = "0.1.0"
 contract = "1.22"
-description = "文档、Plan、代码索引与文档检查面板：金字塔关系图、模块关系 Skill、CodeGraph 代码符号视图与 AI 探索工具、检查问题定位"
+description = "项目视图面板：Markdown 文档标题骨架与原生预览、Markdown 计划、@contract 代码注释契约、docs/TECH-DEBT.json 技术债清单与 CodeGraph 调用拓扑图"
 entry = "init.js"
-capabilities = ["process", "workspace-write", "server-write", "embeds"]
+capabilities = ["process", "server-rpc", "embeds"]

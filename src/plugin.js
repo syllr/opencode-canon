@@ -1,16 +1,22 @@
-// opencode-scaffold — project engineering scaffold plugin (OpenCode V2).
+// opencode-canon — project engineering scaffold plugin (OpenCode V2).
 //
-// Deterministic docs checks on write/edit, /docs-check command, bundled skills, and
-// per-project enable/disable (`.opencode/scaffold.json`).
+// Plugin-native docs tools, bundled skills, rules, and per-project state in
+// OpenCode plugin storage (`project/<rootPath>`).
 
-import { existsSync, readFileSync, readdirSync, watchFile, unwatchFile } from 'node:fs';
-import path from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { checkFile, checkProject, formatFindings, loadConfig } from './check/index.js';
-import { currentMode, persistMode } from './mode.js';
+import { registerDocsTools } from './docs-tools.js';
+import { registerPlanTools } from './plan-tools.js';
+import { registerDebtTools } from './debt-tools.js';
+import { registerContractTools } from './contract-tools.js';
+import { registerCodeGraphTools } from './codegraph-tools.js';
+import { DEFAULT_MODE, MODE_LABELS, normalizeMode } from './mode.js';
 import { getScaffoldInstructions } from './instructions.js';
-import { projectConfigPath, projectStatus, isProjectEnabled, setProjectEnabled } from './project.js';
+import { normalizeState, readState, writeState } from './project.js';
+import { ScaffoldRpc } from './rpc.js';
 import { ensureCodeGraphWorkspace } from './codegraph.js';
+import { ensureConstitution } from './constitution.js';
+import { appendPlanGuidance, removePlanGuidance } from './plan-guidance.js';
 
 const SKILLS_DIR = new URL('../skills/', import.meta.url);
 const SKILL_FILE = 'SKILL.md';
@@ -23,12 +29,39 @@ function parseSkill(id) {
   const match = FRONTMATTER.exec(text);
   if (!match) return undefined;
   const fields = {};
-  for (const raw of match[1].split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    const entry = /^([A-Za-z0-9_/-]+):[ \t]*(.*)$/.exec(line);
+  const lines = match[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i];
+    if (!raw.trim() || raw.trim().startsWith('#')) continue;
+    const indent = raw.match(/^\s*/)[0].length;
+    const entry = /^\s*([A-Za-z0-9_./-]+):[ \t]*(.*)$/.exec(raw);
     if (!entry) continue;
-    fields[entry[1]] = entry[2].trim().replace(/^(['"])(.*)\1$/, '$2');
+    const key = entry[1];
+    const rest = entry[2].trim();
+    if (key === 'metadata' && rest === '') continue;
+    const indicator = /^([>|])([+-]?)$/.exec(rest);
+    if (indicator) {
+      const block = [];
+      let j = i + 1;
+      while (j < lines.length) {
+        const next = lines[j];
+        if (!next.trim()) {
+          block.push('');
+          j += 1;
+          continue;
+        }
+        if (next.match(/^\s*/)[0].length <= indent) break;
+        block.push(next.trim());
+        j += 1;
+      }
+      const joined = indicator[1] === '>' ? block.join(' ') : block.join('\n');
+      const chomp = indicator[2];
+      const body = (chomp === '-' ? joined : chomp === '+' ? `${joined}\n` : joined).trim();
+      fields[key] = body;
+      i = j - 1;
+      continue;
+    }
+    fields[key] = rest.replace(/^(['"])(.*)\1$/, '$2');
   }
   if (!fields.description) return undefined;
   const info = {
@@ -38,7 +71,10 @@ function parseSkill(id) {
     path: file,
     content: text.replace(FRONTMATTER, '').replace(/^\s+/, '').trimEnd(),
   };
-  if (fields['disable-model-invocation'] === 'true' || fields.autoinvoke === 'false') info.autoinvoke = false;
+  const autoinvoke = fields['opencode/autoinvoke'] ?? fields['metadata.opencode/autoinvoke'];
+  if (fields['disable-model-invocation'] === 'true' || autoinvoke === 'false' || fields.autoinvoke === 'false') {
+    info.autoinvoke = false;
+  }
   return info;
 }
 
@@ -48,19 +84,17 @@ function readSkills() {
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort()
-      .map(parseSkill)
+      .map((id) => {
+        try {
+          return parseSkill(id);
+        } catch {
+          return undefined;
+        }
+      })
       .filter(Boolean);
   } catch {
     return [];
   }
-}
-
-function relativePath(root, inputPath) {
-  if (typeof inputPath !== 'string' || inputPath === '') return undefined;
-  const abs = path.isAbsolute(inputPath) ? inputPath : path.resolve(root, inputPath);
-  const rel = path.relative(root, abs).replaceAll('\\', '/');
-  if (!rel || rel.startsWith('..')) return undefined;
-  return rel;
 }
 
 async function sendReport(ctx, input, text) {
@@ -94,7 +128,7 @@ async function sendReport(ctx, input, text) {
 }
 
 export default {
-  id: 'opencode-scaffold',
+  id: 'opencode-canon',
 
   async setup(ctx) {
     const root = ctx.location?.directory;
@@ -112,6 +146,18 @@ export default {
     let syncTask = null;
     let syncAgain = false;
     let codegraphStarted = false;
+    let projectState = await readState(ctx, root);
+
+    let stateWriteQueue = Promise.resolve();
+    function updateProjectState(patch) {
+      const apply = async () => {
+        projectState = await writeState(ctx, root, normalizeState({ ...projectState, ...(patch || {}) }));
+        await requestSync();
+        return projectState;
+      };
+      stateWriteQueue = stateWriteQueue.then(apply, apply);
+      return stateWriteQueue;
+    }
 
     async function disposeFeatureRegistrations() {
       const list = featureDisposers.splice(0).reverse();
@@ -135,31 +181,42 @@ export default {
           });
           if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
         }
-        if (typeof ctx.command?.transform === 'function') {
-          const registration = await ctx.command.transform((editor) => {
-            editor.add({
-              name: 'docs-check',
-              description: '机械检查 docs 链接、锚点、路径引用与 ownership（不调用模型）',
-              execute: async (input) => {
-                if (!isProjectEnabled(root)) {
-                  await sendReport(ctx, input, 'docs-check: 本项目未启用工程脚手架');
-                  return;
-                }
-                const config = loadConfig(root);
-                const raw = String(input?.prompt?.text || '').trim();
-                if (raw) {
-                  const rel = relativePath(root, raw);
-                  if (!rel) {
-                    await sendReport(ctx, input, `docs-check: 路径在工作区外或无效：${raw}`);
-                    return;
-                  }
-                  await sendReport(ctx, input, formatFindings(checkFile(root, rel, config)));
-                  return;
-                }
-                await sendReport(ctx, input, formatFindings(checkProject(root, config)));
-              },
+        if (typeof ctx.agent?.transform === 'function') {
+          let planAgent = null;
+          const inner = await ctx.agent.transform((editor) => {
+            editor.update('plan', (agent) => {
+              planAgent = agent;
+              appendPlanGuidance(agent);
             });
           });
+          featureDisposers.push({
+            dispose: async () => {
+              try {
+                if (planAgent) removePlanGuidance(planAgent);
+              } finally {
+                if (inner && typeof inner.dispose === 'function') await inner.dispose();
+              }
+            },
+          });
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerDocsTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerPlanTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerDebtTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerContractTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerCodeGraphTools(ctx, root);
           if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
         }
       } catch (error) {
@@ -179,7 +236,12 @@ export default {
     }
 
     async function syncFeatures() {
-      if (isProjectEnabled(root)) {
+      if (projectState.enabled) {
+        try {
+          ensureConstitution(root);
+        } catch {
+          // constitution write must not block feature registration
+        }
         await enableFeatures();
         startCodeGraph();
       } else if (featuresOn) {
@@ -215,31 +277,33 @@ export default {
       keep(
         await ctx.command.transform((editor) => {
           editor.add({
-            name: 'scaffold',
-            description: '切换规则档位（lite/full/grill）或关闭本项目（off）；/scaffold default <level> 保存默认档位',
+            name: 'canon',
+            description: '切换规则强度（none/lean/grill，对应 无/精简/确认）或关闭本项目（off）',
             execute: async (input) => {
               const raw = String(input?.prompt?.text || '').trim();
               const parts = raw.toLowerCase().split(/\s+/).filter(Boolean);
               let message;
               try {
                 if (parts.length === 1 && parts[0] === 'off') {
-                  setProjectEnabled(root, false);
-                  message = 'scaffold off（本项目已关闭工程脚手架）';
-                } else if (parts.length === 1 && ['lite', 'full', 'grill', 'ultra'].includes(parts[0])) {
-                  setProjectEnabled(root, true);
-                  message = persistMode(parts[0]).message;
+                  await updateProjectState({ enabled: false });
+                  message = 'canon off（本项目已关闭工程脚手架）';
                 } else if (parts.length === 0) {
-                  const status = projectStatus(root);
-                  if (status === 'disabled') {
-                    message = 'scaffold off（本项目未启用；/scaffold lite|full|grill 或在文档面板点「启用」）';
+                  if (!projectState.enabled) {
+                    message = 'canon off（本项目未启用；/canon none|lean|grill 或在项目视图面板点「启用」）';
                   } else {
-                    message = persistMode('').message;
+                    message = `canon ${projectState.mode}（规则强度：${MODE_LABELS[projectState.mode] || MODE_LABELS[DEFAULT_MODE]}）`;
                   }
                 } else {
-                  message = persistMode(raw).message;
+                  const mode = normalizeMode(raw);
+                  if (!mode) {
+                    message = '用法：/canon none|lean|grill 或 /canon off';
+                  } else {
+                    await updateProjectState({ enabled: true, mode });
+                    message = `canon ${mode}（规则强度：${MODE_LABELS[mode]}）`;
+                  }
                 }
               } catch (error) {
-                message = `scaffold: ${error?.message || String(error)}`;
+                message = `canon: ${error?.message || String(error)}`;
               }
               await requestSync();
               await sendReport(ctx, input, message);
@@ -249,13 +313,55 @@ export default {
       );
     }
 
+    if (typeof ctx.rpc?.register === 'function') {
+      try {
+        keep(
+          await ctx.rpc.register(ScaffoldRpc, {
+            getState: async () => ({ enabled: projectState.enabled, mode: projectState.mode }),
+            setEnabled: async (input, context) => {
+              try {
+                const next = await updateProjectState({ enabled: input?.enabled === true });
+                return { enabled: next.enabled, mode: next.mode };
+              } catch (error) {
+                const message = error?.message || String(error);
+                if (typeof context?.error === 'function') {
+                  return context.error('storage_unavailable', message, {});
+                }
+                throw error;
+              }
+            },
+            setMode: async (input, context) => {
+              const mode = normalizeMode(input?.mode);
+              if (!mode) {
+                const message = '无效的规则强度：' + String(input?.mode);
+                if (typeof context?.error === 'function') {
+                  return context.error('invalid_mode', message, { mode: String(input?.mode ?? '') });
+                }
+                throw new Error(message);
+              }
+              try {
+                const next = await updateProjectState({ mode });
+                return { enabled: next.enabled, mode: next.mode };
+              } catch (error) {
+                const message = error?.message || String(error);
+                if (typeof context?.error === 'function') {
+                  return context.error('storage_unavailable', message, {});
+                }
+                throw error;
+              }
+            },
+          }),
+        );
+      } catch {
+        // RPC unavailable in older hosts; CLI state still works
+      }
+    }
+
     await requestSync();
 
     const addRuleset = (event) => {
-      if (!isProjectEnabled(root)) return;
-      const mode = currentMode();
-      if (mode === 'off') return;
-      const text = getScaffoldInstructions(mode);
+      if (!projectState.enabled) return;
+      const text = getScaffoldInstructions(projectState.mode);
       if (!text || !Array.isArray(event.system)) return;
       event.system.push({ type: 'text', text });
     };
@@ -268,15 +374,8 @@ export default {
       }
     }
 
-    const configFile = projectConfigPath(root);
-    const onConfigChange = () => {
-      requestSync();
-    };
-    watchFile(configFile, { persistent: false, interval: 800 }, onConfigChange);
-
     return async () => {
       disposed = true;
-      unwatchFile(configFile, onConfigChange);
       if (syncTask) {
         try {
           await syncTask;

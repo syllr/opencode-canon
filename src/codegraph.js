@@ -47,7 +47,7 @@ const MANIFEST = {
 };
 
 export function codegraphHome(home = homedir()) {
-  return join(home, '.opencode', 'scaffold', 'codegraph');
+  return join(home, '.opencode', 'canon', 'codegraph');
 }
 
 export async function codegraphStatusPath(workspaceRoot, home = homedir()) {
@@ -107,19 +107,29 @@ async function isExecutable(file) {
   }
 }
 
+function binaryVersionMatches(candidate) {
+  try {
+    const out = execFileSync(candidate, ['--version'], { encoding: 'utf8', timeout: 3000 });
+    const match = /(\d+\.\d+\.\d+)/.exec(String(out || ''));
+    return !!match && match[1] === CODEGRAPH_VERSION;
+  } catch {
+    return false;
+  }
+}
+
 async function findExistingBinary(home) {
   const candidates = [
     codegraphBinPath(home),
     join(home, '.omo', 'codegraph', 'bin', process.platform === 'win32' ? 'codegraph.cmd' : 'codegraph'),
   ];
-  for (const candidate of candidates) {
-    if (await isExecutable(candidate)) return candidate;
-  }
   try {
     const result = execFileSync('which', ['codegraph'], { encoding: 'utf8', timeout: 3000 }).trim();
-    if (result) return result;
+    if (result) candidates.push(result);
   } catch {
     // not on PATH
+  }
+  for (const candidate of candidates) {
+    if ((await isExecutable(candidate)) && binaryVersionMatches(candidate)) return candidate;
   }
   return null;
 }

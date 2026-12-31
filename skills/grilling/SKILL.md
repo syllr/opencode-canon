@@ -1,11 +1,11 @@
 ---
 name: grilling
-description: "分轮追问需求、方案或决策，把设计树问透；grill 档位自动使用，任何档位下用户显式调用也生效；grill-me / grill-with-docs 的方法来源。"
+description: "分轮追问需求、方案或决策，把设计树问透；`确认` 档自动使用，任何档位下用户显式调用也生效；grill-me / grill-with-docs 的方法来源。"
 ---
 
 # grilling — 分轮追问
 
-用户显式调用本 skill 时，无论当前是 lite / full / grill 哪个档位，本次任务都按本流程执行，并临时覆盖当前档位的直接执行许可；不改变 `.scaffold-mode` 持久档位。
+用户显式调用本 skill 时，无论当前规则强度是 `none`（无） / `lean`（精简） / `grill`（确认），本次任务都按本流程执行，并临时覆盖当前档位的直接执行许可；不改变当前项目在 OpenCode Store 中的持久档位。
 
 把待定事项看成一棵**设计树**：每个决策下面挂着依赖它的后续决策。
 

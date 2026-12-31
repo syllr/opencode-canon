@@ -71,7 +71,7 @@ function firstHeading(text, level) {
             }
             continue;
         }
-        const heading = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(trimmed);
+        const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(trimmed);
         if (heading) return heading[2].trim();
     }
     return "";
@@ -92,7 +92,7 @@ function extractHeadings(text) {
             continue;
         }
         if (fence) continue;
-        const heading = /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(trimmed);
+        const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(trimmed);
         if (heading) out.push({ level: heading[1].length, text: heading[2].trim(), line: i + 1 });
     }
     return out;
@@ -123,6 +123,30 @@ function countTodos(text) {
     return { done: items.filter((item) => item.done).length, total: items.length };
 }
 
+function extractPlanTasks(text) {
+    const out = [];
+    const lines = String(text || "").split(/\r?\n/);
+    let fence = null;
+    for (let i = 0; i < lines.length; i += 1) {
+        const raw = lines[i];
+        const trimmed = raw.trimStart();
+        const fenceMatch = /^(```+|~~~+)/.exec(trimmed);
+        if (fenceMatch) {
+            const marker = fenceMatch[1][0];
+            if (!fence) fence = marker;
+            else if (fence === marker) fence = null;
+            continue;
+        }
+        if (fence) continue;
+        const match = /^(\s*[-*+]\s+)\[([ ~xX\-])\](?:\s+(.*))?$/.exec(raw);
+        if (!match) continue;
+        const ch = match[2];
+        const status = ch === " " ? "todo" : ch === "~" ? "doing" : ch === "-" ? "skipped" : "done";
+        out.push({ line: i, status, marker: ch, prefix: match[1], text: (match[3] || "").trim() });
+    }
+    return out;
+}
+
 function parseDomainLabels(text) {
     const labels = {};
     for (const raw of String(text || "").split(/\r?\n/)) {
@@ -134,23 +158,19 @@ function parseDomainLabels(text) {
 
 function classify(path) {
     const p = String(path || "").replace(/\\/g, "/");
-    if (p.endsWith(".html")) return { kind: "图表", order: 8 };
     if (p === "docs/AGENTS.md" || p === "AGENTS.md") return { kind: "规范", order: 0 };
-    if (p === "GLOSSARY.md" || p === "GLOSSARY-MAP.md" || p === "docs/GLOSSARY.json") return { kind: "术语", order: 5 };
+    if (p === "docs/GLOSSARY.md") return { kind: "术语", order: 5 };
     if (p.startsWith("docs/L1/roles/")) return { kind: "角色", order: 12 };
-    if (p === "docs/L1/CAPABILITY.json") return { kind: "能力", order: 11 };
-    if (p === "docs/L1/BUSINESS.md" || p === "docs/L1/BUSINESS.json" || p.startsWith("docs/L1/")) return { kind: "业务", order: 10 };
-    const domainDoc = /^docs\/L2\/([^/]+)\/(DOMAIN|DATA-MODEL)\.(?:md|json)$/.exec(p);
+    if (p.startsWith("docs/L1/business/")) return { kind: "业务", order: 10 };
+    if (p.startsWith("docs/L1/")) return { kind: "业务", order: 10 };
+    if (p.startsWith("docs/L2/flows/")) return { kind: "流程", order: 35 };
+    if (p.startsWith("docs/L2/architecture/")) return { kind: "架构", order: 20 };
+    const domainDoc = /^docs\/L2\/([^/]+)\/(DOMAIN|DATA-MODEL)\.md$/.exec(p);
     if (domainDoc) {
         return domainDoc[2] === "DOMAIN"
             ? { kind: "领域", order: 30, domain: domainDoc[1] }
             : { kind: "数据模型", order: 40, domain: domainDoc[1] };
     }
-    if (p === "docs/L2/ARCHITECTURE.md" || p === "docs/L2/ARCHITECTURE.json") return { kind: "架构", order: 20 };
-    if (p === "docs/L2/CONSTRAINTS.json") return { kind: "约束", order: 21 };
-    if (p === "docs/L2/CONTRACT.json") return { kind: "契约", order: 22 };
-    if (p === "docs/L2/DOMAIN-MAP.md" || p === "docs/L2/DOMAIN-MAP.json") return { kind: "领域", order: 24 };
-    if (p === "docs/L2/DATA-MODEL-MAP.md" || p === "docs/L2/DATA-MODEL-MAP.json") return { kind: "数据模型", order: 42 };
     if (p.startsWith("docs/L2/")) return { kind: "架构", order: 25 };
     if (p.startsWith("docs/adr/")) return { kind: "ADR", order: 60 };
     if (p.startsWith("docs/")) return { kind: "文档", order: 90 };
@@ -185,14 +205,6 @@ function deriveTitle(path, text, frontmatter, labels) {
     const p = String(path || "").replace(/\\/g, "/");
     const info = classify(p);
     const base = basename(p);
-    if (p.endsWith(".html")) return base;
-    if (base === "ARCHITECTURE") return "架构设计";
-    if (base === "CONSTRAINTS") return "非功能约束";
-    if (base === "CONTRACT") return "接口与错误契约";
-    if (base === "DOMAIN-MAP") return "业务域地图";
-    if (base === "DATA-MODEL-MAP") return "数据模型地图";
-    if (base === "BUSINESS") return "业务全景";
-    if (base === "CAPABILITY") return "产品能力";
     if (base === "GLOSSARY") return "统一术语";
     if (base === "AGENTS") return "文档规范";
     if (base === "DOMAIN" && info.domain) return deriveDomainTitle(info.domain, "领域模型", labels);
@@ -207,6 +219,7 @@ module.exports = {
     parseFrontmatter,
     extractHeadings,
     extractTodos,
+    extractPlanTasks,
     countTodos,
     parseDomainLabels,
     classify,

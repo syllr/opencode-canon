@@ -2,6 +2,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(process.argv[2] || process.cwd());
+const configPath = process.env.REL_CONFIG || path.join(root, '.opencode', 'relation-analysis.json');
+let config = {};
+if (fs.existsSync(configPath)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('配置根必须是 JSON 对象');
+    config = parsed;
+  } catch (error) {
+    console.error(`关系分析配置解析失败（${rel(configPath)}）：${error && error.message ? error.message : String(error)}`);
+    process.exit(1);
+  }
+}
+function camelId(id) {
+  return String(id).replace(/(^|[-_.])([a-zA-Z0-9])/g, (_, __, c) => c.toUpperCase());
+}
 
 function walk(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -18,18 +33,28 @@ function rel(file) {
   return path.relative(root, file).replace(/\\/g, '/');
 }
 
-// 1) domain labels from DOMAIN-MAP.json
-const domainMapPath = path.join(root, 'docs/L2/DOMAIN-MAP.json');
-let domainMapDoc = null;
-try { domainMapDoc = JSON.parse(fs.readFileSync(domainMapPath, 'utf8')); } catch { domainMapDoc = null; }
+// 1) domain labels from docs/L2/*/DOMAIN.md
+const domainsRoot = path.join(root, 'docs/L2');
 const labelById = {};
-for (const d of (domainMapDoc && domainMapDoc.domains) || []) {
-  if (d && d.key) labelById[d.key] = d.name || d.key;
+if (fs.existsSync(domainsRoot)) {
+  for (const entry of fs.readdirSync(domainsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const domainPath = path.join(domainsRoot, entry.name, 'DOMAIN.md');
+    try {
+      const text = fs.readFileSync(domainPath, 'utf8');
+      const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+      const titleLine = fm && /^title:\s*(.+)$/m.exec(fm[1]);
+      const heading = /^#\s+(.+)$/m.exec(text);
+      labelById[entry.name] = (titleLine && titleLine[1].trim()) || (heading && heading[1].trim()) || entry.name;
+    } catch {
+      labelById[entry.name] = entry.name;
+    }
+  }
 }
 
 // 2) discover module packages under modules/*/*
 const modules = [];
-const modulesRoot = path.join(root, 'modules');
+const modulesRoot = path.resolve(root, config.modulesRoot || 'modules');
 if (fs.existsSync(modulesRoot)) {
   for (const group of fs.readdirSync(modulesRoot, { withFileTypes: true })) {
     if (!group.isDirectory()) continue;
@@ -78,12 +103,18 @@ for (const mod of modules) {
   for (const file of files) {
     const text = fs.readFileSync(file, 'utf8');
     const lines = text.split(/\r?\n/);
-    const re = /import\s+(?:type\s+)?(?:(\{[^}]*\})|([A-Za-z0-9_$]+))?\s*from\s+["'](@workdesk\/[^"']+)["']/g;
+    const re = /import\s+(?:type\s+)?([^;'"]*?)\s+from\s+["']([^"']+)["']/g;
     let m;
     while ((m = re.exec(text))) {
-      const target = byPkg.get(m[3]);
+      const spec = m[2];
+      const target = modules.find((item) => spec === item.pkgName || spec.startsWith(item.pkgName + '/'));
       if (!target || target.id === mod.id) continue;
-      const symbolText = (m[1] || m[2] || '').replace(/[{}]/g, '').trim();
+      const symbolText = m[1]
+        .replace(/[{}]/g, ' ')
+        .replace(/\btype\b/g, ' ')
+        .replace(/\bfrom\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       const line = text.slice(0, m.index).split(/\r?\n/).length;
       const f = fact(mod.id, target.id);
       f.imports.push({ symbols: symbolText, file: rel(file), line });
@@ -92,24 +123,16 @@ for (const mod of modules) {
 }
 
 // 4) composition root wiring (server/api-server/src/server.ts)
-const serverPath = path.join(root, 'server/api-server/src/server.ts');
+const serverPath = path.resolve(root, config.compositionRoot || 'server/api-server/src/server.ts');
 const contracts = [];
 const shares = [];
 if (fs.existsSync(serverPath)) {
   const text = fs.readFileSync(serverPath, 'utf8');
   const lineAt = (index) => text.slice(0, index).split(/\r?\n/).length;
-  const factoryMap = {
-    createCapabilityModule: 'capability',
-    createFileSpaceModule: 'file-space',
-    createKnowledgeBaseModule: 'knowledge-base',
-    createDataCollectionModule: 'data-collection',
-    createLightAppModule: 'light-app',
-    createOntologyModule: 'ontology',
-    createSystemModule: 'system',
-    createOdsModule: 'data-hub',
-    createAdsModule: 'data-hub',
-  };
-  const varToModule = { fileSpaceRef: 'file-space' };
+  const derivedFactoryMap = {};
+  for (const m of modules) derivedFactoryMap[`create${camelId(m.id)}Module`] = m.id;
+  const factoryMap = { ...derivedFactoryMap, ...(config.factoryMap || {}) };
+  const varToModule = { ...(config.varToModule || {}) };
   const moduleCalls = [];
   const callRe = /const\s+([A-Za-z0-9_$]+)\s*=\s*(?:await\s+)?(create[A-Za-z0-9_$]+Module)\s*\(/g;
   let cm;
@@ -132,23 +155,24 @@ if (fs.existsSync(serverPath)) {
     moduleCalls.push(entry);
     varToModule[cm[1]] = modId;
   }
-  // shared kernel via shared injected locals such as acl = createResourceAclStore()
-  const sharedLocals = [];
-  const sharedRe = /const\s+([A-Za-z0-9_$]+)\s*=\s*createResourceAclStore\s*\(/g;
-  let sm;
-  while ((sm = sharedRe.exec(text))) {
-    sharedLocals.push({ name: sm[1], line: lineAt(sm.index) });
-  }
-  for (const shared of sharedLocals) {
-    const re = new RegExp('\\b' + shared.name + '\\b');
-    for (const call of moduleCalls) {
-      if (!re.test(call.block)) continue;
-      if (byId.has(call.modId) && byId.has('system') && call.modId !== 'system') {
-        shares.push({
-          sourceId: call.modId,
-          targetId: 'system',
-          evidence: `${rel(serverPath)}:${shared.line} ${shared.name} = createResourceAclStore()`,
-        });
+  // shared kernel via shared injected locals configured by the project
+  const sharedKernel = config.sharedKernel || '';
+  const sharedFactories = Array.isArray(config.sharedFactories) ? config.sharedFactories.filter(Boolean) : [];
+  if (sharedFactories.length && sharedKernel && byId.has(sharedKernel)) {
+    for (const factory of sharedFactories) {
+      const sharedRe = new RegExp('const\\s+([A-Za-z0-9_$]+)\\s*=\\s*' + factory + '\\s*\\(', 'g');
+      let sm;
+      while ((sm = sharedRe.exec(text))) {
+        const shared = { name: sm[1], line: lineAt(sm.index) };
+        const re = new RegExp('\\b' + shared.name + '\\b');
+        for (const call of moduleCalls) {
+          if (!re.test(call.block) || call.modId === sharedKernel) continue;
+          shares.push({
+            sourceId: call.modId,
+            targetId: sharedKernel,
+            evidence: `${rel(serverPath)}:${shared.line} ${shared.name} = ${factory}()`,
+          });
+        }
       }
     }
   }
@@ -214,8 +238,11 @@ function addRow(sourceId, relation, targetId, evidence) {
   rows.push({ sourceId, relation, targetId, evidence });
 }
 
+const sharedSymbolRe = Array.isArray(config.sharedSymbols) && config.sharedSymbols.length
+  ? new RegExp(config.sharedSymbols.map((value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'))
+  : /Store\b/;
 for (const f of facts.values()) {
-  const sharedSymbols = f.imports.some((item) => /AclStore|Store\b/.test(item.symbols));
+  const sharedSymbols = f.imports.some((item) => sharedSymbolRe.test(item.symbols));
   const first = f.imports[0];
   if (sharedSymbols) {
     const evidence = `${first.file}:${first.line} 共享 ${first.symbols}`;
@@ -229,6 +256,9 @@ for (const f of facts.values()) {
 for (const c of contracts) addRow(c.sourceId, 'contract', c.targetId, c.evidence);
 for (const s of shares) addRow(s.sourceId, 'share', s.targetId, s.evidence);
 
+if (modules.length === 0) {
+  console.error(`未在 ${path.relative(root, modulesRoot) || '.'} 下发现模块包；可在 ${path.relative(root, configPath)} 配置 modulesRoot / compositionRoot / prismaSchema / factoryMap / varToModule / sharedKernel / sharedFactories / sharedSymbols。`);
+}
 console.log('## 模块关系候选');
 console.log('');
 console.log('| 源 | 关系 | 目标 | 依据 / 说明 |');
@@ -239,7 +269,8 @@ for (const row of rows.sort((a, b) =>
 }
 
 // 6) Prisma schema relation candidates (data model layer, needs semantic review)
-const prismaPath = path.join(root, 'integrations/db/prisma/schema.prisma');
+const prismaCandidates = [config.prismaSchema, 'integrations/db/prisma/schema.prisma', 'prisma/schema.prisma'].filter(Boolean).map((p) => path.resolve(root, p));
+const prismaPath = prismaCandidates.find((p) => fs.existsSync(p)) || prismaCandidates[0];
 if (fs.existsSync(prismaPath)) {
   const text = fs.readFileSync(prismaPath, 'utf8');
   const models = [];
@@ -267,11 +298,11 @@ if (fs.existsSync(prismaPath)) {
     }
   }
   console.log('');
-  console.log('## 数据模型关系候选（Prisma @relation，需按业务映射到模型/领域后写入 DATA-MODEL-MAP）');
+  console.log('## 数据模型关系候选（Prisma @relation，仅作参考，不写入文档）');
   console.log('');
   console.log('| 源模型 | 关系 | 目标模型 | 依据 / 说明 |');
   console.log('|--------|------|----------|-------------|');
   for (const pair of pairs.slice(0, 120)) {
-    console.log(`| ${pair.from} | 引用 | ${pair.to} | integrations/db/prisma/schema.prisma @relation |`);
+    console.log(`| ${pair.from} | 引用 | ${pair.to} | ${rel(prismaPath)} @relation |`);
   }
 }
