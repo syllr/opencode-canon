@@ -6,7 +6,9 @@ const meta = require("./meta");
 const docSchema = require("./doc-schema");
 const debtSchema = require("./debt-schema");
 const debtRender = require("./debt-render");
+const flowTree = require("./flow-tree");
 const scanIgnore = require("./scan-ignore");
+const { dirname, normalizeRelative, decodeUrlPath, stripLinkSuffix } = require("./path-utils");
 
 const PANEL = "docs";
 const TAB_DOCS = "docs";
@@ -28,53 +30,6 @@ function messageOf(error) {
     if (!error) return "未知错误";
     if (typeof error === "string") return error;
     return error.message || String(error);
-}
-
-function dirname(path) {
-    const parts = String(path || "").replace(/\\/g, "/").split("/");
-    parts.pop();
-    return parts.join("/");
-}
-
-function normalizeRelative(baseDir, target) {
-    const clean = String(target || "").replace(/\\/g, "/");
-    if (clean.startsWith("/") || /^[A-Za-z]:\//.test(clean) || clean.startsWith("~")) return null;
-    const parts = (baseDir ? String(baseDir).split("/") : []).concat(clean.split("/"));
-    const out = [];
-    for (const part of parts) {
-        if (!part || part === ".") continue;
-        if (part === "..") {
-            if (out.length === 0) return null;
-            out.pop();
-            continue;
-        }
-        out.push(part);
-    }
-    const joined = out.join("/");
-    return String(baseDir || "").startsWith("/") ? "/" + joined : joined;
-}
-
-function decodeUrlPath(raw) {
-    let value = String(raw || "").trim();
-    if (/^file:\/\//i.test(value)) {
-        value = value.slice("file://".length);
-        // file:///abs -> /abs, file://C:/x -> C:/x
-        if (/^\/[A-Za-z]:\//.test(value)) value = value.slice(1);
-    }
-    try {
-        return decodeURIComponent(value);
-    } catch {
-        return value;
-    }
-}
-
-function stripLinkSuffix(raw) {
-    let value = String(raw || "").trim();
-    const hashIndex = value.indexOf("#");
-    if (hashIndex >= 0) value = value.slice(0, hashIndex);
-    // file.md:12, file.md:12:3, file.md:12-20
-    value = value.replace(/:\d+(?::\d+)?(?:-\d+)?$/, "");
-    return value;
 }
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -3076,6 +3031,145 @@ module.exports = plugin.defineWindow((ctx) => {
         return count;
     }
 
+    function collectTreeDocs(node, out) {
+        for (const doc of node.files) out.push(doc);
+        for (const dir of node.dirs.values()) collectTreeDocs(dir, out);
+        return out;
+    }
+
+    function countFlowTreeDocs(node) {
+        let count = node.doc ? 1 : 0;
+        for (const child of node.children || []) count += countFlowTreeDocs(child);
+        return count;
+    }
+
+    function toggleFlowNode(collapseKey) {
+        state.docTreeCollapsed[collapseKey] = !state.docTreeCollapsed[collapseKey];
+        fire();
+    }
+
+    function renderFlowTreeRows(view, root, depth, out) {
+        for (const node of root.children || []) {
+            const indent = 4 + Math.max(0, depth) * 14;
+            const collapseKey = "flow:" + node.key;
+            const expanded = !state.docTreeCollapsed[collapseKey];
+            if (node.doc) {
+                const doc = node.doc;
+                const selected = state.selectedDoc === doc.path;
+                const hasChildren = node.children.length > 0;
+                out.push(
+                    ui.row(
+                        {
+                            key: "flow-row-" + node.key,
+                            w: "full",
+                            minW: 0,
+                            gap: 4,
+                            align: "center",
+                            radius: 4,
+                            hover: "surface-hover",
+                            selected: selected,
+                            pl: indent,
+                            pr: 4,
+                        },
+                        [
+                            hasChildren
+                                ? ui.col(
+                                      {
+                                          key: "flow-toggle-" + node.key,
+                                          w: 16,
+                                          shrink: false,
+                                          role: "button",
+                                          label: expanded ? "收起子流程" : "展开子流程",
+                                          onPress: view.Handler(() => toggleFlowNode(collapseKey)),
+                                      },
+                                      [ui.text(expanded ? "▾" : "▸", { size: 11, color: "text-weak", shrink: false })],
+                                  )
+                                : ui.col({ key: "flow-gap-" + node.key, w: 16, shrink: false }, []),
+                            ui.col(
+                                {
+                                    key: "flow-row-main-" + node.key,
+                                    grow: 1,
+                                    shrink: true,
+                                    minW: 0,
+                                    px: 4,
+                                    py: 6,
+                                    gap: 2,
+                                    role: "button",
+                                    label: node.label || doc.title,
+                                    onPress: view.Handler(() => selectDoc(doc.path)),
+                                },
+                                [
+                                    ui.row({ w: "full", minW: 0, gap: 6, align: "center" }, [
+                                        ui.text(node.label || doc.title, TITLE_STYLE),
+                                        ui.badge({ text: doc.kind || "流程", variant: "neutral", shrink: false }),
+                                    ]),
+                                    ui.text(doc.path, MONO_MUTED_STYLE, { shrink: true }),
+                                ],
+                            ),
+                            ui.button({
+                                key: "flow-open-" + node.key,
+                                text: "打开",
+                                label: "打开文件",
+                                help: "打开原生文件 tab",
+                                size: "small",
+                                variant: "ghost",
+                                minW: 44,
+                                shrink: false,
+                                onPress: view.Handler(() => openFileInTab(doc.path, state.sessionId)),
+                            }),
+                        ],
+                    ),
+                );
+                if (hasChildren && expanded) renderFlowTreeRows(view, node, depth + 1, out);
+                continue;
+            }
+            out.push(
+                ui.row(
+                    {
+                        key: "flow-dir-" + node.key,
+                        w: "full",
+                        minW: 0,
+                        gap: 4,
+                        align: "center",
+                        radius: 4,
+                        hover: "surface-hover",
+                        pl: indent,
+                        pr: 4,
+                    },
+                    [
+                        ui.row(
+                            {
+                                key: "flow-dir-main-" + node.key,
+                                grow: 1,
+                                shrink: true,
+                                minW: 0,
+                                gap: 6,
+                                align: "center",
+                                py: 6,
+                                px: 4,
+                                role: "button",
+                                label: node.name + " 目录",
+                                onPress: view.Handler(() => toggleFlowNode(collapseKey)),
+                            },
+                            [
+                                ui.text(expanded ? "▾" : "▸", { size: 11, color: "text-weak", shrink: false }),
+                                ui.text(node.name + "/", {
+                                    size: 12,
+                                    weight: "semibold",
+                                    color: "text-base",
+                                    truncate: true,
+                                    shrink: true,
+                                }),
+                                ui.text(String(countFlowTreeDocs(node)), { size: 10, color: "text-weak", shrink: false }),
+                            ],
+                        ),
+                    ],
+                ),
+            );
+            if (expanded) renderFlowTreeRows(view, node, depth + 1, out);
+        }
+    }
+
     function renderDocRow(view, doc, depth) {
         const selected = state.selectedDoc === doc.path;
         const indent = 4 + Math.max(0, depth || 0) * 14;
@@ -3145,6 +3239,16 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function renderDocTree(view, node, depth, searching) {
         const out = [];
+        if (node.path === "docs/flows") {
+            const all = collectTreeDocs(node, []);
+            const flows = all.filter((doc) => doc.type === "flow");
+            renderFlowTreeRows(view, flowTree.buildFlowTree(flows), depth, out);
+            const extras = all
+                .filter((doc) => doc.type !== "flow")
+                .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+            for (const doc of extras) out.push(renderDocRow(view, doc, depth));
+            return out;
+        }
         const files = node.files
             .slice()
             .sort((a, b) => (a.order || 999) - (b.order || 999) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

@@ -1,13 +1,13 @@
 ---
 name: project-docs
-description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角色（L1）、架构（L2）、数据模型（L2）、独立流程分组（docs/flows，面板显示为「流程」）与对齐；初始化/生成/更新 Markdown 文档、清理旧文档时用。领域模型（DOMAIN）、GLOSSARY 与 ADR 归 domain-modeling，其他子目录 AGENTS.md 归 agent-guide（docs/AGENTS.md 内容归本 skill）。文档用普通文本文件读写，合法内容文档清单用 `tools.docs.list`；初始化盘点/旧文档清理用当前模式可用的文件枚举；查看文档/计划用项目视图面板与原生 Markdown 预览。"
+description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角色（L1）、架构（L2）、数据模型（L2）与对齐；初始化/生成/更新 Markdown 文档、清理旧文档时用。领域模型（DOMAIN）、GLOSSARY 与 ADR 归 domain-modeling，流程（docs/flows/**）归 flow-docs，其他子目录 AGENTS.md 归 agent-guide（docs/AGENTS.md 内容归本 skill）。文档用普通文本文件读写，合法内容文档清单用 `tools.docs.list`；初始化盘点/旧文档清理用当前模式可用的文件枚举；查看文档/计划用项目视图面板与原生 Markdown 预览。"
 ---
 
 # project-docs — 项目文档体系
 
 ## 定位与文档布局
 
-管理 `docs/` 内除领域模型、GLOSSARY、ADR、其他子目录 `AGENTS.md` 之外的文档；领域模型、GLOSSARY、ADR 归 `domain-modeling`，其他子目录 `AGENTS.md` 归 `agent-guide`（`docs/AGENTS.md` 内容归本 skill）。内容文档是 Markdown，每篇只讲一个主题/概念；一篇逻辑文档一个 `.md`，同类型可以有多篇小文档，不合并成大文档。文档只写**当前态**；决策原因写 ADR（domain-modeling 管），历史归 git。
+管理 `docs/` 内除领域模型、GLOSSARY、ADR、流程文档、其他子目录 `AGENTS.md` 之外的文档；领域模型、GLOSSARY、ADR 归 `domain-modeling`，流程文档归 `flow-docs`，其他子目录 `AGENTS.md` 归 `agent-guide`（`docs/AGENTS.md` 内容归本 skill）。内容文档是 Markdown，每篇只讲一个主题/概念；一篇逻辑文档一个 `.md`，同类型可以有多篇小文档，不合并成大文档。文档只写**当前态**；决策原因写 ADR（domain-modeling 管），历史归 git。
 
 | 层 / 域 | 文档（Markdown） | 管辖 |
 |---|---|---|
@@ -15,14 +15,14 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 | L1 业务 | `docs/L1/business/*.md`、`docs/L1/roles/<角色>.md` | 本 skill |
 | L2 架构 | `docs/L2/architecture/*.md` | 本 skill |
 | L2 数据模型 | `docs/L2/<域>/DATA-MODEL.md` | 本 skill |
-| 流程（独立分组） | `docs/flows/*.md` | 本 skill |
+| 流程（独立分组） | `docs/flows/**/*.md` | `flow-docs` |
 | L2 领域模型 | `docs/L2/<域>/DOMAIN.md` | `domain-modeling` |
 
-生成顺序：链内严格 **L1 → L2**，L2 内 **domain → 架构 → 数据模型**；流程独立分组（`docs/flows/`，面板显示为「流程」）不属于 L1 → L2 链，在 L2 之后生成，可引用 L1/L2 文档。任何改动先定位代码事实，再沿链向上判定该改哪层。业务事实只能来自用户提供的信息源，不从代码或下层文档推断。
+生成顺序：链内严格 **L1 → L2**，L2 内 **domain → 架构 → 数据模型**；流程独立分组（`docs/flows/**`，面板显示为「流程」）不属于 L1 → L2 链，在 L2 之后生成，可引用 L1/L2 文档，由 `flow-docs` 维护。任何改动先定位代码事实，再沿链向上判定该改哪层。业务事实只能来自用户提供的信息源，不从代码或下层文档推断。
 
 ## 通用流程
 
-生成与更新走同一条流程：**先读模板，再扫目标位置判断有无既有产物**，有则更新、无则新建。本 skill 管辖的 5 类模板（business / role / architecture / data-model / flow）在 `skills/project-docs/assets/`；domain / glossary 模板在 `domain-modeling/assets/`，生成时委派 `domain-modeling`；不要凭记忆写字段。
+生成与更新走同一条流程：**先读模板，再扫目标位置判断有无既有产物**，有则更新、无则新建。本 skill 管辖的 4 类模板（business / role / architecture / data-model）在 `skills/project-docs/assets/`；domain / glossary 模板在 `domain-modeling/assets/`，生成时委派 `domain-modeling`；flow 模板在 `flow-docs/assets/`，流程新建/编辑/拆分/对齐时委派 `flow-docs`；不要凭记忆写字段。
 
 - 每篇 Markdown 以 YAML frontmatter 开头：只写 `type` 与 `title`；`type` 为 `business` / `role` / `architecture` / `domain` / `data-model` / `flow` / `glossary` 之一；正文从 `# 标题` 开始。
 - 同一类型按主题拆成多篇小文档：例如业务全景、产品能力可各写一篇 `business`；应用架构、数据模型地图可各写一篇 `architecture`；一篇只讲一个主题，不把多个主题塞进大文档。
@@ -32,7 +32,7 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 - 能力、角色、聚合、数据模型增减时同步相关篇目与 Mermaid 图。
 - 更新时删除下线内容、重复内容和过期占位；不保留「已废弃 / 已迁移」痕迹。
 - 文档内容直接用普通文本文件读写；需要清单时见「文档编辑工具与查看」（合法内容文档用 `tools.docs.list`，初始化盘点/旧文档清理用文件枚举），不自动 commit / push。
-- 向用户确认或汇报文档生成、更新、清理时，用自然语言说明文档类型、路径、主题、改动流程与要点，不贴 Markdown 原文；路径用 Markdown 超链接（如 `[docs/flows/data-source-collection.md](docs/flows/data-source-collection.md)`），不要用行内代码或纯文本；用户明确确认前不写入。
+- 向用户确认或汇报文档生成、更新、清理时，用自然语言说明文档类型、路径、主题、改动流程与要点，不贴 Markdown 原文；路径用 Markdown 超链接（如 `[docs/L2/architecture/architecture.md](docs/L2/architecture/architecture.md)`），不要用行内代码或纯文本；用户明确确认前不写入。
 
 ## 分支：业务 L1
 
@@ -67,11 +67,7 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 
 ## 分支：流程（独立分组）
 
-管辖 `docs/flows/*.md`（type `flow`）；独立于 L1 → L2 链，可引用 L1/L2 文档。
-
-- 模板：`assets/flow.template.md`。
-- 用于跨系统 / 跨模块的请求链路、事件流、后台任务流；与角色旅程的用户视角互补，不重复写角色流程。
-- 「步骤」表按顺序写发起方 / 接收方 / 动作 / 说明；触发条件写在开头；可按需附 Mermaid 时序图。
+`docs/flows/**/*.md`（type `flow`）独立于 L1 → L2 链，可引用 L1/L2 文档；新建、编辑、拆分/合并子流程与对齐由 `flow-docs` skill 负责（模板在 `flow-docs/assets/flow.template.md`），本 skill 只保留文档布局与归属，遇到流程任务委派 `flow-docs`。
 
 ## 分支：领域模型与派生地图
 
@@ -84,7 +80,7 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 用户要求生成/初始化文档、检查文档与代码差异、文档与代码对齐、旧文档清理融合时走本流程：
 
 1. 读根 `AGENTS.md` 与 `docs/AGENTS.md`，用当前模式可用的文件枚举盘点 `docs/` 全部 `.md` 的现状（存在 / 缺失 / 空壳 / 旧布局残留）；不要只用 `tools.docs.list`（它跳过 frontmatter 非法或空壳文档）。
-2. **生成**（`docs/` 缺失或残缺）：缺口清单交用户确认范围；逐份标注信息源（代码派生 or 用户访谈）；严格按 L1 → L2、L2 内 domain → 架构 → 数据模型、最后流程分组逐份生成：本 skill 管辖的 5 类用自身 assets 模板，domain / glossary 调用 `domain-modeling`（用其 assets 模板），每份按对应模板生成后再走下一份。
+2. **生成**（`docs/` 缺失或残缺）：缺口清单交用户确认范围；逐份标注信息源（代码派生 or 用户访谈）；严格按 L1 → L2、L2 内 domain → 架构 → 数据模型、最后流程分组逐份生成：business / role / architecture / data-model 用自身 assets 模板，domain / glossary 调用 `domain-modeling`（用其 assets 模板），flow 调用 `flow-docs`（用其 assets 模板），每份按对应模板生成后再走下一份。
 3. **更新/传播**：先定位代码改动落在哪一层，再沿链向上逐层判定「要改 / 不要改」并给依据；要改就按对应分支更新并验证。跨 2 层及以上或任一层存疑时回代码重走整链。
 4. **全量对齐**：逐份读文档管辖代码与配置，对照代码事实、模板和上游文档核对；扫出差异写进报告，不自行修复。
 5. **旧文档处置**：`docs/` 中不在预期基线的旧产物（旧类型、旧路径、旧 `.json` 内容文档与 `assets/` 图资产），先核对是否仍承载独有事实；能融合则并入对应新类型小文档后删除，否则报告用户确认删除；不静默删除。
@@ -95,4 +91,4 @@ description: "项目文档体系入口：维护 docs/ 下的业务（L1）、角
 - 合法内容文档清单用 `tools.docs.list`（只返回 frontmatter `type`/`title` 合法的文档，可按 `type` 过滤，返回 path/type/title；工具未在 Code Mode catalog 列出时先在 `execute` 里 `search({ query: 'tools.docs.list' })` 获取签名）；初始化盘点、旧文档处置需要列出全部 `docs/**/*.md`（含空壳、非法 frontmatter、旧布局）时，配合当前模式可用的文件枚举（plain 的 `glob` 或 shell 系统命令；full Code Mode 的 `tools.shell` 中调用系统命令）；`tools.docs.list` 只列合法内容文档；内容读取/修改直接用普通文本文件工具。
 - `docs/TECH-DEBT.json` 独立走技术债 schema 与 `tools.debt.*`（见 `debt` skill），不出现在文档内容清单。
 - 项目视图面板「文档」页签：左侧列出 `.md` 内容文档；选中后右侧显示 H1–H6 可折叠标题骨架，点击标题打开原生文件页签并定位到该行；需要划词引用时在原生 Markdown 渲染预览里使用原生「引用」/`⇧⌘L`。
-- 边界：不写领域模型/GLOSSARY/ADR（`domain-modeling`）、不写子目录 `AGENTS.md`（`agent-guide`；`docs/AGENTS.md` 归本 skill）、不写部署环境参数与测试流程、不自动提交。
+- 边界：不写领域模型/GLOSSARY/ADR（`domain-modeling`）、不写流程文档（`flow-docs`）、不写子目录 `AGENTS.md`（`agent-guide`；`docs/AGENTS.md` 归本 skill）、不写部署环境参数与测试流程、不自动提交。

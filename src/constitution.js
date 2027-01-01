@@ -28,10 +28,22 @@ function readIfExists(file) {
   }
 }
 
+function isSymlink(file) {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export function ensureConstitution(root) {
   const template = readIfExists(CONSTITUTION_TEMPLATE);
   if (!template) return false;
   const file = path.join(root, 'AGENTS.md');
+  if (isSymlink(file)) {
+    console.warn(`[opencode-canon] 跳过写入 AGENTS.md：${file} 是符号链接`);
+    return false;
+  }
   const current = readIfExists(file);
   const managed = block(template);
   let next;

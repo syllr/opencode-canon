@@ -7,7 +7,8 @@ OpenCode 项目工程化脚手架插件：Markdown 文档体系、工程规则�
 ### 服务端（skills / commands / tools / hooks）
 
 - 内置 skills（仅项目启用时注册）：
-  - `project-docs`：文档体系入口，维护 `docs/L1` 业务与角色、`docs/L2` 架构与数据模型、独立流程分组 `docs/flows`（面板显示为「流程」）、对齐；5 类业务/角色/架构/流程/数据模型模板在 `skills/project-docs/assets/`，领域与术语模板在 `skills/domain-modeling/assets/`。
+  - `project-docs`：文档体系入口，维护 `docs/L1` 业务与角色、`docs/L2` 架构与数据模型、对齐；business / role / architecture / data-model 模板在 `skills/project-docs/assets/`，领域与术语模板在 `skills/domain-modeling/assets/`，流程新建/编辑/拆分/对齐委派 `flow-docs`。
+  - `flow-docs`：维护 `docs/flows/**` 流程文档（面板显示为「流程」，type `flow`）；模板在 `skills/flow-docs/assets/flow.template.md`；流程按 `<流程名>/<流程名>.md` + `children/` 递归，主流程用 `flowchart TD`、子流程用 participant 只取自 `docs/L2/architecture/architecture.md`「应用划分」/「基础设施」的小型时序图（缺失先修架构文档），父流程用 `子流程：[短标题](./children/.../...)` 单向引用，流程树按父流程引用步骤编号排序显示。
   - `domain-modeling`：维护各域 `DOMAIN.md`、`docs/GLOSSARY.md`、`docs/adr/`；域、术语与 ADR 模板在 `skills/domain-modeling/assets/`。
   - `agent-guide`：维护子目录 `AGENTS.md`（`docs/AGENTS.md` 归 `project-docs`，不要求其标记），附通用 `check-agents.mjs`（必检目录参数化，跳过嵌套 Git 仓库/子模块）。
   - `grilling` / `grill-me` / `grill-with-docs`：分轮追问方法、手动追问入口与「追问 + 领域文档落盘」组合（上游 mattpocock/skills，MIT，已蒸馏）。
@@ -41,7 +42,7 @@ OpenCode 项目工程化脚手架插件：Markdown 文档体系、工程规则�
   - 关闭的项目只显示「工程脚手架已关闭」+ 单个「启用」按钮；启用后工具栏有「规则 · 无 / 精简 / 确认」菜单，可切换 `none / lean / grill` 或「关闭工程脚手架」。
   - 统一布局：左侧列表 + 右侧详情；每行右侧有「打开」按钮（固定宽度，不随标题裁剪），打开原生文件 tab。页签为文档 / 计划 / 资料 / 技术债。
   - **文档**：读取当前项目 `docs/**/*.md` 内容文档（frontmatter `type` 为 7 类之一且 `title` 非空；`docs/AGENTS.md` 与 `docs/L2/assets/` 不进入列表）。
-    - 左侧为 `docs/` 文件树：顶部有 `类型 [全部 (N) ▾]` 紧凑下拉（原生 `Menu.OpenAsync`，选项按 `doc-schema` 类型顺序列当前项目实际存在的类型与数量）；按真实目录层级展示文件夹与文档（默认展开，文件夹可收起/展开，工具栏最左的侧栏图标可整体折叠/展开左侧列表，拖动分隔条可调宽；顶层 `docs/flows/` 分组显示为「流程/」，与 `L1/`、`L2/` 并列）；文件节点显示标题与类型并可「打开」原生文件 tab；筛掉当前选中文档时清空选中。
+    - 左侧为 `docs/` 文件树：顶部有 `类型 [全部 (N) ▾]` 紧凑下拉（原生 `Menu.OpenAsync`，选项按 `doc-schema` 类型顺序列当前项目实际存在的类型与数量）；按真实目录层级展示文件夹与文档（默认展开，文件夹可收起/展开，工具栏最左的侧栏图标可整体折叠/展开左侧列表，拖动分隔条可调宽；顶层 `docs/flows/` 分组显示为「流程/」，与 `L1/`、`L2/` 并列）；`流程/` 分组内按流程目录树展示流程文档（隐藏 `children/` 与流程目录中间层），根流程按目录路径排序，子流程按父流程正文 `子流程：` 引用的步骤编号（如 `1.1`、`1.2`）排序并以「编号 + 短标题」显示（未引用时按路径/标题兜底），支持任意多层父子折叠；其他文件节点显示标题与类型并可「打开」原生文件 tab；筛掉当前选中文档时清空选中。
     - 选中内容文档右侧显示该 Markdown 的 H1–H6 完整标题树：按层级缩进、可展开/收起（刷新后保留折叠状态）；点击标题进入原生文件 tab 的源码/文本视角并定位到该标题行（带 `startLine` 走 `Workspace.OpenFile`）；左侧「打开」按钮进入原生 Markdown 渲染预览（走 `Layout.OpenPanel("file:main", { instance })`，不强制源码模式）；用 `StoredPanels` 查询文件页签是否存在并记录本插件最近一次打开模式，连续从「打开」进入不会重建，只有该页签上次处于源码模式时才先 `Layout.ClosePanel` 再重开同一页签复位为预览；需要划词引用时在预览里使用原生「引用」/`⇧⌘L`。未选中时显示提示空态。
     - 实时刷新见下方「统一刷新」：单击立即重读该文件，内容未变不重渲染。
   - **计划**：全部为 Markdown，读取全局 `~/.opencode/plan/*.md`（按 `project` 归属当前工作区过滤）与工作区 `.scratch/**/*.md`，无筛选框、无格式徽标。点击（章节→源码定位行、打开→预览，与文档共用 `openFileInTab`）在右侧显示该 Markdown 的 H1–H6 可折叠标题树；点击标题进入原生文件 tab 的源码/文本视角并定位到该标题行（工作区内计划），点击「打开」按钮进入原生 Markdown 渲染预览（全局 `~/.opencode/plan` 计划因宿主限制只能预览）；右侧详情顶部有「删除」按钮，确认后删除当前计划文件（全局计划与 `.scratch` 计划均校验安全路径），清空选中并立即刷新列表；计划刷新见下方「统一刷新」，点击时立即重读；仅列出当前项目计划，正文结构自由。
