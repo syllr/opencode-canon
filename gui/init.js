@@ -6,9 +6,13 @@ const meta = require("./meta");
 const docSchema = require("./doc-schema");
 const debtSchema = require("./debt-schema");
 const debtRender = require("./debt-render");
+const dataGraph = require("./data-graph");
+const dataErRender = require("./data-er-render");
+const domainGraph = require("./domain-graph");
+const domainRender = require("./domain-render");
 const flowTree = require("./flow-tree");
 const scanIgnore = require("./scan-ignore");
-const { dirname, normalizeRelative, decodeUrlPath, stripLinkSuffix } = require("./path-utils");
+const { decodeUrlPath, stripLinkSuffix } = require("./path-utils");
 
 const PANEL = "docs";
 const TAB_DOCS = "docs";
@@ -130,6 +134,8 @@ module.exports = plugin.defineWindow((ctx) => {
         debtSeverityFilter: "all",
         debtTreeCollapsed: {},
         debtPreview: { entryRef: null, embedId: null, loading: false, error: "" },
+        dataGraphPreview: { docPath: null, signature: "", embedId: null, loading: false, error: "" },
+        domainGraphPreview: { docPath: null, signature: "", embedId: null, loading: false, error: "" },
     };
 
     function fire() {
@@ -152,9 +158,49 @@ module.exports = plugin.defineWindow((ctx) => {
         state.debtPreview = { entryRef: null, embedId: null, loading: false, error: "" };
     }
 
+    function closeDataGraphPreview() {
+        const current = state.dataGraphPreview;
+        if (current && current.embedId && Embeds && typeof Embeds.Close === "function") {
+            try {
+                Embeds.Close(current.embedId);
+            } catch {
+                // ignore
+            }
+        }
+        state.dataGraphPreview = { docPath: null, signature: "", embedId: null, loading: false, error: "" };
+    }
+
+    function closeDomainGraphPreview() {
+        const current = state.domainGraphPreview;
+        if (current && current.embedId && Embeds && typeof Embeds.Close === "function") {
+            try {
+                Embeds.Close(current.embedId);
+            } catch {
+                // ignore
+            }
+        }
+        state.domainGraphPreview = { docPath: null, signature: "", embedId: null, loading: false, error: "" };
+    }
+
     function handleEmbedMessage(embedId, payload) {
         if (!payload || typeof payload !== "object") return;
         if (payload.type === "doc-debug") return;
+        if (payload.type === "data-center") {
+            if (!state.dataGraphPreview || embedId !== state.dataGraphPreview.embedId) return;
+            const target = String(payload.path || "");
+            const doc = state.docByPath[target];
+            if (!doc || doc.type !== "data" || !previewableDoc(doc)) return;
+            selectDoc(target);
+            return;
+        }
+        if (payload.type === "domain-quote") {
+            handleGraphQuote(embedId, payload, state.domainGraphPreview);
+            return;
+        }
+        if (payload.type === "data-quote") {
+            handleGraphQuote(embedId, payload, state.dataGraphPreview);
+            return;
+        }
         if (payload.type === "debt-quote") {
             handleDebtQuote(embedId, payload);
             return;
@@ -175,6 +221,25 @@ module.exports = plugin.defineWindow((ctx) => {
             // fall back to the service captured at setup
         }
         return composer;
+    }
+
+    function handleGraphQuote(embedId, payload, preview) {
+        if (!preview || embedId !== preview.embedId) return;
+        const text = String(payload.text || "").trim();
+        if (!text) return;
+        const composer = getComposerService();
+        if (!composer || typeof composer.AttachQuote !== "function") {
+            Toast.Info("当前没有可用的对话输入框，无法引用");
+            return;
+        }
+        const docPath = String(payload.docPath || preview.docPath || "");
+        const label = String(payload.label || docPath.split("/").pop() || "文档");
+        const source = String(payload.source || docPath);
+        try {
+            composer.AttachQuote({ text: text, label: label, source: source, focus: true });
+        } catch (error) {
+            Toast.Info("引用失败：" + messageOf(error));
+        }
     }
 
     function handleDebtQuote(embedId, payload) {
@@ -200,19 +265,20 @@ module.exports = plugin.defineWindow((ctx) => {
         const current = state.debtPreview;
         if (current.entryRef === entry && (current.embedId || current.loading)) return;
         closeDebtPreview();
-        state.debtPreview = { entryRef: entry, embedId: null, loading: true, error: "" };
+        const request = { entryRef: entry, embedId: null, loading: true, error: "" };
+        state.debtPreview = request;
         fire();
         if (!Embeds || typeof Embeds.CreateAsync !== "function" || (typeof Embeds.Available === "function" && !Embeds.Available())) {
-            state.debtPreview = { entryRef: entry, embedId: null, loading: false, error: "当前环境不支持内嵌技术债预览（需要 embeds 能力）" };
+            request.loading = false;
+            request.error = "当前环境不支持内嵌技术债预览（需要 embeds 能力）";
             fire();
             return;
         }
         try {
             const html = debtRender.buildDebtHtml({ entry: entry });
-            if (disposed || state.selectedDebt !== entry.key || state.debtPreview.entryRef !== entry) return;
+            if (disposed || state.selectedDebt !== entry.key || state.debtPreview !== request) return;
             const embedId = await Embeds.CreateAsync({ html: html, title: entry.title || "技术债" });
-            const still = state.debtPreview;
-            if (disposed || state.selectedDebt !== entry.key || still.entryRef !== entry) {
+            if (disposed || state.selectedDebt !== entry.key || state.debtPreview !== request) {
                 try {
                     Embeds.Close(embedId);
                 } catch {
@@ -220,14 +286,106 @@ module.exports = plugin.defineWindow((ctx) => {
                 }
                 return;
             }
-            still.embedId = embedId;
-            still.loading = false;
+            request.embedId = embedId;
+            request.loading = false;
+            request.error = "";
             fire();
         } catch (error) {
-            if (state.selectedDebt === entry.key && state.debtPreview.entryRef === entry) {
-                state.debtPreview = { entryRef: entry, embedId: null, loading: false, error: "渲染技术债预览失败：" + messageOf(error) };
-                fire();
+            if (disposed || state.selectedDebt !== entry.key || state.debtPreview !== request) return;
+            request.embedId = null;
+            request.loading = false;
+            request.error = "渲染技术债预览失败：" + messageOf(error);
+            fire();
+        }
+    }
+
+    function embedsAvailable() {
+        return !!Embeds && typeof Embeds.CreateAsync === "function" && (typeof Embeds.Available !== "function" || Embeds.Available());
+    }
+
+    async function ensureDataGraphPreview(doc, graph, signature) {
+        const current = state.dataGraphPreview;
+        if (current.docPath === doc.path && current.signature === signature && (current.embedId || current.loading || current.error)) return;
+        closeDataGraphPreview();
+        const request = { docPath: doc.path, signature, embedId: null, loading: true, error: "" };
+        state.dataGraphPreview = request;
+        fire();
+        if (!embedsAvailable()) {
+            request.loading = false;
+            request.error = "当前环境不支持内嵌 ER 拓扑预览（需要 embeds 能力）";
+            fire();
+            return;
+        }
+        try {
+            const html = dataErRender.buildDataErHtml({
+                centerPath: doc.path,
+                models: graph.models,
+                relations: graph.relations,
+                issues: graph.issues,
+            });
+            if (disposed || state.selectedDoc !== doc.path || state.dataGraphPreview !== request) return;
+            const embedId = await Embeds.CreateAsync({ html: html, title: doc.title || "ER 拓扑" });
+            if (disposed || state.selectedDoc !== doc.path || state.dataGraphPreview !== request) {
+                try {
+                    Embeds.Close(embedId);
+                } catch {
+                    // ignore
+                }
+                return;
             }
+            request.embedId = embedId;
+            request.loading = false;
+            request.error = "";
+            fire();
+        } catch (error) {
+            if (disposed || state.selectedDoc !== doc.path || state.dataGraphPreview !== request) return;
+            request.embedId = null;
+            request.loading = false;
+            request.error = "渲染 ER 拓扑图失败：" + messageOf(error);
+            fire();
+        }
+    }
+
+    async function ensureDomainGraphPreview(doc, graph, signature) {
+        const current = state.domainGraphPreview;
+        if (current.docPath === doc.path && current.signature === signature && (current.embedId || current.loading || current.error)) return;
+        closeDomainGraphPreview();
+        const request = { docPath: doc.path, signature, embedId: null, loading: true, error: "" };
+        state.domainGraphPreview = request;
+        fire();
+        if (!embedsAvailable()) {
+            request.loading = false;
+            request.error = "当前环境不支持内嵌实体拓扑预览（需要 embeds 能力）";
+            fire();
+            return;
+        }
+        try {
+            const html = domainRender.buildDomainHtml({
+                centerKey: domainGraph.parseDomainPath(doc.path).domain,
+                docPath: doc.path,
+                domains: graph.domains,
+                relations: graph.relations,
+            });
+            if (disposed || state.selectedDoc !== doc.path || state.domainGraphPreview !== request) return;
+            const embedId = await Embeds.CreateAsync({ html: html, title: doc.title || "领域拓扑" });
+            if (disposed || state.selectedDoc !== doc.path || state.domainGraphPreview !== request) {
+                try {
+                    Embeds.Close(embedId);
+                } catch {
+                    // ignore
+                }
+                return;
+            }
+            request.embedId = embedId;
+            request.loading = false;
+            request.error = "";
+            fire();
+        } catch (error) {
+            if (disposed || state.selectedDoc !== doc.path || state.domainGraphPreview !== request) return;
+            request.embedId = null;
+            request.loading = false;
+            request.error = "渲染实体拓扑图失败：" + messageOf(error);
+            fire();
         }
     }
 
@@ -237,6 +395,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
     function resetForDirectory(directory) {
         closeDebtPreview();
+        closeDataGraphPreview();
+        closeDomainGraphPreview();
         state.directory = directory;
         state.outlineCollapsed = {};
         state.debts = [];
@@ -572,44 +732,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // ---- loading -----------------------------------------------------------
 
-    function extractDocLinks(text, docPath) {
-        const out = [];
-        const seen = {};
-        const source = String(text || "");
-        const re = /\[[^\]]*\]\(\s*([^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g;
-        let match;
-        while ((match = re.exec(source))) {
-            const raw = match[1];
-            if (!raw || /^(https?:|mailto:|tel:|data:|#)/i.test(raw)) continue;
-            const clean = stripLinkSuffix(decodeUrlPath(raw));
-            if (!clean || clean.startsWith("/") || /^[A-Za-z]:\//.test(clean)) continue;
-            const rel = normalizeRelative(dirname(docPath), clean);
-            if (!rel || seen[rel]) continue;
-            seen[rel] = true;
-            out.push(rel);
-        }
-        return out;
-    }
-
-    async function pathExists(path) {
-        const target = String(path || "").replace(/\\/g, "/");
-        if (!target) return false;
-        try {
-            if (target.startsWith("/") && typeof Process.RunAsync === "function") {
-                const result = await Process.RunAsync({
-                    program: "sh",
-                    args: ["-c", 'test -e "$1"', "sh", target],
-                    timeout: 6,
-                });
-                return !!(result && result.ok);
-            }
-            const result = await Workspace.StatAsync(target);
-            return !!(result && result.exists);
-        } catch {
-            return false;
-        }
-    }
-
     async function listDocEntries() {
         const entries = [];
         const seen = {};
@@ -694,7 +816,6 @@ module.exports = plugin.defineWindow((ctx) => {
                     ? docInfo.title
                     : meta.deriveTitle(path, body, parsed.data);
                 const todosList = meta.extractTodos(body);
-                const linksOut = extractDocLinks(body, path);
                 const offset = parsed.lines || 0;
                 const headings = meta.extractHeadings(body).map((heading) => ({
                     level: heading.level,
@@ -708,6 +829,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     isContentDoc,
                     type: isContentDoc ? docInfo.type : "",
                     title,
+                    description: isContentDoc ? docInfo.description : "",
                     kind: isContentDoc ? docSchema.typeInfo(docInfo.type).label : info.kind,
                     order: info.order,
                     domain: info.domain || "",
@@ -720,8 +842,6 @@ module.exports = plugin.defineWindow((ctx) => {
                     headings,
                     todos: { done: todosList.filter((todo) => todo.done).length, total: todosList.length },
                     todosList,
-                    linksOut,
-                    backlinks: [],
                 });
             }
 
@@ -732,32 +852,15 @@ module.exports = plugin.defineWindow((ctx) => {
 
             const byPath = {};
             for (const doc of docs) byPath[doc.path] = doc;
-            const incoming = {};
-            for (const doc of docs) {
-                for (const target of doc.linksOut || []) {
-                    if (!byPath[target]) continue;
-                    if (!incoming[target]) incoming[target] = [];
-                    if (!incoming[target].includes(doc.path)) incoming[target].push(doc.path);
-                }
-            }
-            for (const doc of docs) doc.backlinks = incoming[doc.path] || [];
-
-            const missingChecked = {};
-            for (const doc of docs) {
-                const missing = [];
-                for (const target of doc.linksOut || []) {
-                    if (byPath[target]) continue;
-                    if (!(target in missingChecked)) missingChecked[target] = await pathExists(target);
-                    if (!missingChecked[target] && !missing.includes(target)) missing.push(target);
-                }
-                doc.missingLinks = missing;
-            }
 
             if (state.directory !== directory || generations.docs !== token) return;
             state.docs = docs;
             state.docByPath = byPath;
             if (state.selectedDoc && !byPath[state.selectedDoc]) state.selectedDoc = null;
-                state.docsError = "";
+            if (state.docTypeFilter !== "all" && !docs.some((doc) => previewableDoc(doc) && doc.type === state.docTypeFilter)) {
+                state.docTypeFilter = "all";
+            }
+            state.docsError = "";
             state.docsLoadedFor = directory;
         } catch (error) {
             if (state.directory !== directory || generations.docs !== token) return;
@@ -844,7 +947,6 @@ module.exports = plugin.defineWindow((ctx) => {
         const isContentDoc = docInfo.ok;
         const title = isContentDoc ? docInfo.title : meta.deriveTitle(target, body, parsed.data);
         const todosList = meta.extractTodos(body);
-        const linksOut = extractDocLinks(body, target);
         const offset = parsed.lines || 0;
         const headings = meta.extractHeadings(body).map((heading) => ({
             level: heading.level,
@@ -855,6 +957,7 @@ module.exports = plugin.defineWindow((ctx) => {
             isContentDoc,
             type: isContentDoc ? docInfo.type : "",
             title,
+            description: isContentDoc ? docInfo.description : "",
             kind: isContentDoc ? docSchema.typeInfo(docInfo.type).label : info.kind,
             order: info.order,
             domain: info.domain || "",
@@ -867,8 +970,10 @@ module.exports = plugin.defineWindow((ctx) => {
             headings,
             todos: { done: todosList.filter((todo) => todo.done).length, total: todosList.length },
             todosList,
-            linksOut,
         });
+        if (state.docTypeFilter !== "all" && !state.docs.some((doc) => previewableDoc(doc) && doc.type === state.docTypeFilter)) {
+            state.docTypeFilter = "all";
+        }
         fire();
         return true;
     }
@@ -1041,7 +1146,6 @@ module.exports = plugin.defineWindow((ctx) => {
                     size: entry.absolute ? text.length : entry.size || 0,
                     lines: text ? text.split(/\r?\n/).length : 0,
                     chars: text.length,
-                    linksOut: [],
                 };
                 applyPlanParsed(plan, directory);
                 if (entry.absolute && plan.project !== current) continue;
@@ -1792,16 +1896,20 @@ module.exports = plugin.defineWindow((ctx) => {
     function renderMaterialsInfo(view) {
         const node = state.selectedMaterial ? state.materialNodes[state.selectedMaterial] : null;
         if (!node || node.isDir) return emptyState("选择左侧资料查看详情。");
-        const openButton = ui.button({
-            key: "material-open-detail",
-            text: "打开",
-            label: "打开文件",
-            help: "打开原生文件 tab",
-            size: "small",
-            variant: "ghost",
-            shrink: false,
-            onPress: view.Handler(() => openFileInTab(node.path, state.sessionId)),
-        });
+        const deleteButton = isSafeRelativePath(node.path)
+            ? ui.button({
+                  key: "material-delete",
+                  text: "删除",
+                  label: "删除资料",
+                  help: "删除当前资料文件",
+                  size: "small",
+                  variant: "danger",
+                  shrink: false,
+                  onPress: view.Handler(() => {
+                      task.spawn(() => deleteSelectedMaterial(node));
+                  }),
+              })
+            : null;
         if (node.types.includes("md")) {
             const headings = state.materialHeadings[node.path];
             return renderMarkdownOutline(
@@ -1809,7 +1917,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 node.path,
                 headings || [],
                 headings ? "该文件没有标题" : "正在读取标题…",
-                openButton,
+                deleteButton,
             );
         }
         return ui.col(
@@ -1818,10 +1926,10 @@ module.exports = plugin.defineWindow((ctx) => {
                 ui.row({ w: "full", minW: 0, gap: 8, align: "center" }, [
                     ui.text(node.name, { size: 13, weight: "semibold", color: "text-strong", grow: 1, truncate: true, shrink: true }),
                     ui.badge({ text: node.label, variant: "neutral", shrink: false }),
-                    openButton,
-                ]),
+                    deleteButton,
+                ].filter(Boolean)),
                 ui.text(node.path, MONO_MUTED_STYLE),
-                ui.text("非 Markdown 文件，点击「打开」用原生文件视图查看。", { size: 12, color: "text-weak", wrap: true }),
+                ui.text("非 Markdown 文件，点击左侧「打开」用原生文件视图查看。", { size: 12, color: "text-weak", wrap: true }),
             ],
         );
     }
@@ -2075,7 +2183,7 @@ module.exports = plugin.defineWindow((ctx) => {
             properties: {
                 path: {
                     type: "string",
-                    description: "docs/ 下的内容文档相对路径（如 docs/L2/architecture/architecture.md），或 ~/.opencode/plan 下的计划路径；也可按文档/计划标题查询",
+                    description: "docs/ 下的内容文档相对路径（如 docs/DOMAIN/system/DOMAIN.md），或 ~/.opencode/plan 下的计划路径；也可按文档/计划标题查询",
                 },
             },
             required: ["path"],
@@ -2216,6 +2324,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     : { entries: [], issues: [] };
             state.debtText = typeof text === "string" ? text : "";
             state.debts = result.entries;
+            normalizeDebtFilters();
             state.debtIssues = result.issues;
             state.debtsLoadedFor = directory;
             state.debtError = "";
@@ -2226,6 +2335,7 @@ module.exports = plugin.defineWindow((ctx) => {
         } catch (error) {
             if (state.directory === directory && generations.debts === token) {
                 state.debts = [];
+                normalizeDebtFilters();
                 state.debtIssues = [];
                 state.debtsLoadedFor = directory;
                 state.debtError = "读取技术债清单失败：" + messageOf(error);
@@ -2279,6 +2389,7 @@ module.exports = plugin.defineWindow((ctx) => {
                 ? debtSchema.parseDebtText(text, debtSchema.DEBT_PATH)
                 : { entries: [], issues: [] };
         state.debts = result.entries;
+        normalizeDebtFilters();
         state.debtIssues = result.issues;
         state.debtsLoadedFor = directory;
         state.debtError = "";
@@ -2302,6 +2413,15 @@ module.exports = plugin.defineWindow((ctx) => {
         fire();
         task.spawn(() => ensureDebtPreview(entry));
         ensureDebtsLoaded(true);
+    }
+
+    function normalizeDebtFilters() {
+        if (state.debtKindFilter !== "all" && !state.debts.some((entry) => entry.kind === state.debtKindFilter)) {
+            state.debtKindFilter = "all";
+        }
+        if (state.debtSeverityFilter !== "all" && !state.debts.some((entry) => entry.severity === state.debtSeverityFilter)) {
+            state.debtSeverityFilter = "all";
+        }
     }
 
     function visibleDebts() {
@@ -2509,14 +2629,32 @@ module.exports = plugin.defineWindow((ctx) => {
     function renderDebtDetail(view, entry) {
         if (!entry) return emptyState("选择左侧技术债条目查看详情。");
         const preview = state.debtPreview;
+        const deleteButton = ui.button({
+            key: "debt-delete",
+            text: "删除",
+            label: "删除技术债",
+            help: "删除当前技术债条目",
+            size: "small",
+            variant: "danger",
+            shrink: false,
+            onPress: view.Handler(() => {
+                task.spawn(() => deleteSelectedDebt(entry));
+            }),
+        });
+        const actionRow = ui.row({ key: "debt-detail-actions-" + entry.key, w: "full", minW: 0, gap: 4, align: "center", px: 4, py: 2 }, [
+            ui.spacer(),
+            deleteButton,
+        ]);
+        let body;
         if (preview.entryRef !== entry) {
             task.spawn(() => ensureDebtPreview(entry));
-            return loadingState("渲染技术债预览…");
-        }
-        if (preview.error) return emptyState(preview.error);
-        if (!preview.embedId) return loadingState("渲染技术债预览…");
-        return ui.col({ key: "debt-detail-" + entry.key, w: "full", h: "full", grow: 1, minH: 0 }, [
-            ui.embed({
+            body = loadingState("渲染技术债预览…");
+        } else if (preview.error) {
+            body = emptyState(preview.error);
+        } else if (!preview.embedId) {
+            body = loadingState("渲染技术债预览…");
+        } else {
+            body = ui.embed({
                 key: "debt-preview-embed-" + preview.embedId,
                 embed: preview.embedId,
                 w: "full",
@@ -2524,7 +2662,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 grow: 1,
                 minH: 0,
                 radius: 0,
-            }),
+            });
+        }
+        return ui.col({ key: "debt-detail-" + entry.key, w: "full", h: "full", grow: 1, minH: 0 }, [
+            actionRow,
+            ui.col({ key: "debt-detail-body-" + entry.key, w: "full", grow: 1, minH: 0 }, [body]),
         ]);
     }
 
@@ -2643,6 +2785,8 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!path || !state.docByPath[path]) return;
         const doc = state.docByPath[path];
         if (!previewableDoc(doc)) return;
+        if (doc.type !== "data" || state.dataGraphPreview.docPath !== path || state.dataGraphPreview.error) closeDataGraphPreview();
+        if (doc.type !== "domain" || state.domainGraphPreview.docPath !== path || state.domainGraphPreview.error) closeDomainGraphPreview();
         state.selectedDoc = path;
         state.tab = TAB_DOCS;
         activateTabSurface();
@@ -2920,12 +3064,198 @@ module.exports = plugin.defineWindow((ctx) => {
         fire();
     }
 
+    function dataEntityRoles() {
+        const roles = {};
+        const graph = domainGraph.buildGraph(listedDocs());
+        for (const domain of graph.domains) {
+            for (const entity of domain.entities) {
+                const role = entity.entityType === "只读视图" ? "view" : entity.aggregateRoot ? "aggregate" : "internal";
+                for (const source of entity.physicalSources) roles[source.path] = role;
+            }
+        }
+        return roles;
+    }
+
+    function dataPreviewGraph(doc, graph, roles) {
+        const parsed = dataGraph.parseDataPath(doc.path);
+        const domain = parsed.valid ? parsed.domain : "";
+        const models = graph.models
+            .filter((model) => model.domain === domain)
+            .map((model) => ({ ...model, role: roles[model.path] || "internal" }));
+        const paths = new Set(models.map((model) => model.path));
+        const relations = graph.relations.filter((relation) => paths.has(relation.from) && paths.has(relation.to));
+        const prefix = domain ? `docs/DOMAIN/${domain}/` : "";
+        const issues = domain
+            ? graph.issues.filter((issue) => String(issue.path || "").startsWith(prefix))
+            : graph.issues.filter((issue) => issue.path === doc.path);
+        return { models, relations, issues };
+    }
+
+    function domainPreviewGraph(doc, graph) {
+        const centerKey = domainGraph.parseDomainPath(doc.path).domain;
+        const keys = new Set(centerKey ? [centerKey] : []);
+        const relations = [];
+        for (const relation of graph.relations) {
+            if (relation.from !== centerKey && relation.to !== centerKey) continue;
+            if (relation.from === centerKey) keys.add(relation.to);
+            if (relation.to === centerKey) keys.add(relation.from);
+            relations.push(relation);
+        }
+        return {
+            domains: graph.domains.filter((domain) => keys.has(domain.key)),
+            relations,
+        };
+    }
+
+    function dataGraphSignature(path, graph) {
+        return JSON.stringify({
+            path,
+            models: graph.models.map((m) => [m.path, m.domain, m.title, m.description, m.role || "", (m.fields || []).map((f) => [f.name, f.type, f.requirement, f.description])]),
+            relations: graph.relations.map((r) => [r.from, r.field, r.to, r.description]),
+            issues: graph.issues.map((i) => [i.path, i.message]),
+        });
+    }
+
+    function domainGraphSignature(path, graph) {
+        return JSON.stringify({
+            path,
+            domains: graph.domains.map((d) => [
+                d.key,
+                d.title,
+                d.description,
+                d.entities.map((e) => [
+                    e.name,
+                    e.entityType,
+                    e.aggregateRoot,
+                    e.aggregateRootRef ? [e.aggregateRootRef.targetPath, e.aggregateRootRef.anchor] : null,
+                    e.instanceKey,
+                    e.physicalSources.map((source) => [source.label, source.path]),
+                    e.description,
+                    e.properties,
+                    e.links,
+                    e.rules,
+                    e.actions,
+                    e.functions,
+                    e.events,
+                ]),
+            ]),
+            relations: graph.relations.map((r) => [r.from, r.to, r.type, r.description]),
+        });
+    }
+
+    function renderDomainDocInfo(view, doc, deleteButton) {
+        const graph = domainPreviewGraph(doc, domainGraph.buildGraph(listedDocs()));
+        const signature = domainGraphSignature(doc.path, graph);
+        const preview = state.domainGraphPreview;
+        const same = preview.docPath === doc.path && preview.signature === signature;
+        if (!same) task.spawn(() => ensureDomainGraphPreview(doc, graph, signature));
+        let body;
+        if (same && preview.embedId) {
+            body = ui.embed({
+                key: "domain-topology-embed-" + preview.embedId,
+                embed: preview.embedId,
+                w: "full",
+                h: "full",
+                grow: 1,
+                minH: 0,
+                radius: 0,
+            });
+        } else if (same && preview.error) {
+            body = emptyState(preview.error);
+        } else {
+            body = loadingState("渲染实体拓扑图…");
+        }
+        const actionRow = deleteButton
+            ? ui.row({ key: "doc-domain-actions-" + doc.path, w: "full", minW: 0, gap: 4, align: "center", px: 4, py: 2 }, [
+                  ui.spacer(),
+                  deleteButton,
+              ])
+            : null;
+        return ui.col({ key: "doc-domain-" + doc.path, w: "full", h: "full", minH: 0, grow: 1 }, [
+            ...(actionRow ? [actionRow] : []),
+            ui.col({ key: "doc-domain-body-" + doc.path, w: "full", grow: 1, minH: 0 }, [body]),
+        ]);
+    }
+
+    function renderDataDocInfo(view, doc, deleteButton) {
+        const roles = dataEntityRoles();
+        const graph = dataPreviewGraph(doc, dataGraph.buildGraph(listedDocs()), roles);
+        const signature = dataGraphSignature(doc.path, graph);
+        const preview = state.dataGraphPreview;
+        const same = preview.docPath === doc.path && preview.signature === signature;
+        if (!same) task.spawn(() => ensureDataGraphPreview(doc, graph, signature));
+        let body;
+        if (same && preview.embedId) {
+            body = ui.embed({
+                key: "data-er-embed-" + preview.embedId,
+                embed: preview.embedId,
+                w: "full",
+                h: "full",
+                grow: 1,
+                minH: 0,
+                radius: 0,
+            });
+        } else if (same && preview.error) {
+            body = emptyState(preview.error);
+        } else {
+            body = loadingState("渲染 ER 拓扑图…");
+        }
+        const actionRow = deleteButton
+            ? ui.row({ key: "doc-data-actions-" + doc.path, w: "full", minW: 0, gap: 4, align: "center", px: 4, py: 2 }, [
+                  ui.spacer(),
+                  deleteButton,
+              ])
+            : null;
+        return ui.col({ key: "doc-data-" + doc.path, w: "full", h: "full", minH: 0, grow: 1 }, [
+            ...(actionRow ? [actionRow] : []),
+            ui.col({ key: "doc-data-body-" + doc.path, w: "full", grow: 1, minH: 0 }, [body]),
+        ]);
+    }
+
     function renderDocsInfo(view) {
         const selected = state.selectedDoc ? state.docByPath[state.selectedDoc] : null;
         if (selected && previewableDoc(selected)) {
-            return renderMarkdownOutline(view, selected.path, selected.headings, "该文档没有标题");
+            const deleteButton = isSafeDocPath(selected.path)
+                ? ui.button({
+                      key: "doc-delete",
+                      text: "删除",
+                      label: "删除文档",
+                      help: "删除当前文档文件",
+                      size: "small",
+                      variant: "danger",
+                      shrink: false,
+                      onPress: view.Handler(() => {
+                          task.spawn(() => deleteSelectedDoc(selected));
+                      }),
+                  })
+                : null;
+            if (selected.type === "domain") {
+                if (state.dataGraphPreview.docPath || state.dataGraphPreview.embedId) closeDataGraphPreview();
+                return renderDomainDocInfo(view, selected, deleteButton);
+            }
+            if (selected.type === "data") {
+                if (state.domainGraphPreview.docPath || state.domainGraphPreview.embedId) closeDomainGraphPreview();
+                return renderDataDocInfo(view, selected, deleteButton);
+            }
+            if (state.dataGraphPreview.docPath || state.dataGraphPreview.embedId) closeDataGraphPreview();
+            if (state.domainGraphPreview.docPath || state.domainGraphPreview.embedId) closeDomainGraphPreview();
+            return renderMarkdownOutline(view, selected.path, selected.headings, "该文档没有标题", deleteButton);
         }
+        if (state.dataGraphPreview.docPath || state.dataGraphPreview.embedId) closeDataGraphPreview();
+        if (state.domainGraphPreview.docPath || state.domainGraphPreview.embedId) closeDomainGraphPreview();
         return emptyState("选择左侧文档查看标题骨架。");
+    }
+
+    function isSafeRelativePath(path) {
+        if (typeof path !== "string" || !path) return false;
+        const raw = path.replace(/\\/g, "/");
+        if (raw.startsWith("/") || /^[A-Za-z]:\//.test(raw)) return false;
+        return !raw.split("/").some((part) => !part || part === "." || part === "..");
+    }
+
+    function isSafeDocPath(path) {
+        const raw = typeof path === "string" ? path.replace(/\\/g, "/") : "";
+        return isSafeRelativePath(raw) && raw.startsWith("docs/") && raw.toLowerCase().endsWith(".md");
     }
 
     function isSafePlanPath(plan) {
@@ -2940,6 +3270,252 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         if (!raw.startsWith(".scratch/") || !raw.toLowerCase().endsWith(".md")) return false;
         return !raw.split("/").some((part) => !part || part === "." || part === "..");
+    }
+
+    async function confirmDeleteDialog(title, body) {
+        if (!Dialog || typeof Dialog.ConfirmAsync !== "function") {
+            Toast.Info("当前环境不支持删除确认");
+            return false;
+        }
+        try {
+            return !!(await Dialog.ConfirmAsync({
+                title,
+                body,
+                confirmLabel: "删除",
+                cancelLabel: "取消",
+                destructive: true,
+            }));
+        } catch (error) {
+            Toast.Info("打开确认对话框失败：" + messageOf(error));
+            return false;
+        }
+    }
+
+    async function deleteWorkspacePath(path, recursive) {
+        if (!Workspace || typeof Workspace.DeleteFileAsync !== "function") {
+            throw new Error("当前环境不支持删除文件");
+        }
+        const result = await Workspace.DeleteFileAsync(path, recursive ? { recursive: true } : undefined);
+        if (!result || !result.ok) throw new Error((result && result.error) || "删除失败");
+    }
+
+    async function notifyDocCleanup(options) {
+        let sessionID = String(state.sessionId || "").trim();
+        if (!sessionID) {
+            try {
+                const routed = Sessions.Routed();
+                if (routed && routed.id) sessionID = String(routed.id);
+            } catch {
+                // no routed session
+            }
+        }
+        if (!sessionID) return false;
+        const payload = {
+            sessionID,
+            directory: options.directory,
+            deletedPaths: options.deletedPaths,
+        };
+        if (options.parentPath) payload.parentPath = options.parentPath;
+        if (options.parentTitle) payload.parentTitle = options.parentTitle;
+        try {
+            const result = await callScaffoldRpc("notifyDocCleanup", payload, options.directory);
+            return !!(result && result.sent === true);
+        } catch {
+            return false;
+        }
+    }
+
+    async function listWorkspaceFiles(dirPath) {
+        if (!Workspace || typeof Workspace.ListDirAsync !== "function") {
+            throw new Error("当前环境不支持读取目录");
+        }
+        const files = [];
+        async function walk(dir) {
+            const entries = await Workspace.ListDirAsync(dir);
+            for (const entry of entries || []) {
+                const rel = String(entry.path || "").replace(/\\/g, "/");
+                if (!rel) continue;
+                if (entry.isDir) await walk(rel);
+                else files.push(rel);
+            }
+        }
+        await walk(dirPath);
+        return files;
+    }
+
+    async function deleteSelectedDoc(doc) {
+        if (!doc || disposed || !isSafeDocPath(doc.path) || state.selectedDoc !== doc.path) return;
+        const directory = state.directory;
+        const folder = doc.type === "flow" ? flowTree.flowFolderPath(doc.path) : "";
+        const flowFolder = folder && isSafeRelativePath(folder) ? folder : "";
+        let deletedDocs = [doc.path];
+        let extraFiles = [];
+        if (flowFolder) {
+            try {
+                deletedDocs = await listWorkspaceFiles(flowFolder);
+            } catch (error) {
+                Toast.Info("读取流程目录失败：" + messageOf(error));
+                return;
+            }
+            if (!deletedDocs.includes(doc.path)) deletedDocs.unshift(doc.path);
+            const flowDocSet = new Set(
+                state.docs
+                    .filter((item) => item.type === "flow" && (item.path === doc.path || item.path.startsWith(flowFolder + "/")))
+                    .map((item) => item.path)
+            );
+            flowDocSet.add(doc.path);
+            extraFiles = deletedDocs.filter((path) => !flowDocSet.has(path));
+        }
+        const parentPath = doc.type === "flow" ? flowTree.flowParentPath(doc.path) : "";
+        const parentDoc = parentPath ? state.docByPath[parentPath] : null;
+        const parentTitle = parentDoc ? parentDoc.title || "" : "";
+        const parent = parentDoc ? parentPath : "";
+        const extraNote = extraFiles.length
+            ? `\n目录内含 ${extraFiles.length} 个非流程文件，将一并删除：${extraFiles.slice(0, 5).join("、")}${extraFiles.length > 5 ? " 等" : ""}`
+            : "";
+        let body;
+        if (flowFolder && deletedDocs.length > 1) {
+            body = `确认删除这个流程及其全部子流程？\n${doc.path}\n共 ${deletedDocs.length} 个文件，删除后不可恢复。${extraNote}`;
+        } else if (flowFolder) {
+            body = `确认删除这个流程？\n${doc.path}\n共 ${deletedDocs.length} 个文件，删除后不可恢复。${extraNote}`;
+        } else {
+            body = `确认删除这个文档？\n${doc.path}\n删除后不可恢复。`;
+        }
+        body += parent
+            ? "\n删除后将通知 AI 清理父流程及相关文档中的引用残留。"
+            : "\n删除后将通知 AI 巡检 docs/ 中的引用残留。";
+        const confirmed = await confirmDeleteDialog(flowFolder ? "删除流程" : "删除文档", body);
+        if (!confirmed || disposed || state.directory !== directory || state.selectedDoc !== doc.path) return;
+        try {
+            if (flowFolder) await deleteWorkspacePath(flowFolder, true);
+            else await deleteWorkspacePath(doc.path, false);
+        } catch (error) {
+            Toast.Info("删除文档失败：" + messageOf(error));
+            return;
+        }
+        if (disposed || state.directory !== directory) return;
+        const matches = (path) => path === doc.path || (flowFolder && path.startsWith(flowFolder + "/"));
+        if (state.selectedDoc === doc.path) state.selectedDoc = null;
+        if (state.dataGraphPreview.docPath === doc.path) closeDataGraphPreview();
+        if (state.domainGraphPreview.docPath === doc.path) closeDomainGraphPreview();
+        state.docs = state.docs.filter((item) => !matches(item.path));
+        for (const key of Object.keys(state.docByPath)) {
+            if (matches(key)) delete state.docByPath[key];
+        }
+        fire();
+        task.spawn(() => loadDocsIfNeeded(true));
+        const notified = await notifyDocCleanup({
+            directory,
+            deletedPaths: deletedDocs,
+            parentPath: parent,
+            parentTitle: parent ? parentTitle : "",
+        });
+        if (disposed) return;
+        Toast.Info(
+            notified
+                ? flowFolder
+                    ? "已删除流程并通知 AI 巡检文档引用"
+                    : "已删除文档并通知 AI 巡检文档引用"
+                : "已删除文档，但未能通知 AI 清理引用，请手动检查 docs/ 中的残留",
+        );
+    }
+
+    async function deleteSelectedMaterial(node) {
+        if (!node || node.isDir || disposed || !isSafeRelativePath(node.path) || state.selectedMaterial !== node.path) return;
+        const directory = state.directory;
+        const confirmed = await confirmDeleteDialog("删除资料", `确认删除这个资料文件？\n${node.path}\n删除后不可恢复。`);
+        if (!confirmed || disposed || state.directory !== directory || state.selectedMaterial !== node.path) return;
+        try {
+            await deleteWorkspacePath(node.path, false);
+        } catch (error) {
+            Toast.Info("删除资料失败：" + messageOf(error));
+            return;
+        }
+        if (disposed || state.directory !== directory) return;
+        const parentPath = node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : "";
+        const parent = state.materialNodes[parentPath];
+        if (parent && Array.isArray(parent.children)) parent.children = parent.children.filter((path) => path !== node.path);
+        delete state.materialNodes[node.path];
+        delete state.materialHeadings[node.path];
+        if (state.selectedMaterial === node.path) state.selectedMaterial = null;
+        fire();
+        task.spawn(() => refreshMaterials());
+        Toast.Info("已删除资料：" + node.path);
+    }
+
+    async function deleteSelectedDebt(entry) {
+        if (!entry || disposed || state.selectedDebt !== entry.key) return;
+        const directory = state.directory;
+        const label = entry.title || entry.id || entry.key;
+        const confirmed = await confirmDeleteDialog("删除技术债", `确认删除这条技术债？\n${label}\n删除后不可恢复。`);
+        if (!confirmed || disposed || state.directory !== directory) return;
+        let text = null;
+        try {
+            const read = await Workspace.ReadFileAsync(debtSchema.DEBT_PATH);
+            if (read && typeof read.text === "string") text = read.text;
+        } catch (error) {
+            Toast.Info("删除技术债失败：" + messageOf(error));
+            return;
+        }
+        if (text === null) {
+            Toast.Info("删除技术债失败：找不到 docs/TECH-DEBT.json");
+            return;
+        }
+        if (disposed || state.directory !== directory) return;
+        let doc;
+        try {
+            doc = JSON.parse(text);
+        } catch (error) {
+            Toast.Info("删除技术债失败：JSON 解析失败：" + messageOf(error));
+            return;
+        }
+        if (!doc || typeof doc !== "object" || Array.isArray(doc) || !Array.isArray(doc.items)) {
+            Toast.Info("删除技术债失败：技术债清单格式无效");
+            return;
+        }
+        const parsed = debtSchema.parseDebtText(text, debtSchema.DEBT_PATH);
+        const fresh = parsed.entries.find((item) => item.key === entry.key);
+        if (
+            !fresh ||
+            fresh.itemIndex !== entry.itemIndex ||
+            fresh.title !== entry.title ||
+            fresh.defect !== entry.defect ||
+            fresh.kind !== entry.kind
+        ) {
+            Toast.Info("技术债清单已变化，请刷新后重试");
+            task.spawn(() => ensureDebtsLoaded(true));
+            return;
+        }
+        const nextDoc = { ...doc, items: doc.items.slice() };
+        nextDoc.items.splice(fresh.itemIndex, 1);
+        const issues = debtSchema.validateDebtDoc(nextDoc);
+        if (issues.length) {
+            Toast.Info("删除技术债失败：schema 校验失败：" + issues.map((issue) => `${issue.pointer}: ${issue.message}`).join("；"));
+            return;
+        }
+        const nextText = JSON.stringify(nextDoc, null, 2) + "\n";
+        try {
+            if (!Workspace || typeof Workspace.WriteFileAsync !== "function") {
+                throw new Error("当前环境不支持写入文件");
+            }
+            const result = await Workspace.WriteFileAsync(debtSchema.DEBT_PATH, nextText);
+            if (!result || !result.ok) throw new Error((result && result.error) || "写入失败");
+        } catch (error) {
+            Toast.Info("删除技术债失败：" + messageOf(error));
+            return;
+        }
+        if (disposed || state.directory !== directory) return;
+        const nextParsed = debtSchema.parseDebtText(nextText, debtSchema.DEBT_PATH);
+        state.debtText = nextText;
+        state.debts = nextParsed.entries;
+        normalizeDebtFilters();
+        state.debtIssues = nextParsed.issues;
+        state.debtsLoadedFor = directory;
+        state.debtError = "";
+        if (state.selectedDebt === entry.key) state.selectedDebt = null;
+        closeDebtPreview();
+        fire();
+        Toast.Info("已删除技术债：" + label);
     }
 
     async function deleteSelectedPlan(plan) {
@@ -3253,10 +3829,23 @@ module.exports = plugin.defineWindow((ctx) => {
             .slice()
             .sort((a, b) => (a.order || 999) - (b.order || 999) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
         for (const doc of files) out.push(renderDocRow(view, doc, depth));
-        const dirs = Array.from(node.dirs.values()).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+        const topOrder = { "docs/L1": 0, "docs/DOMAIN": 1, "docs/flows": 2, "docs/adr": 3, "docs/L2": 4 };
+        const dirRank = (dir) => (node.path === "docs" && dir.path in topOrder ? topOrder[dir.path] : 5);
+        const dirs = Array.from(node.dirs.values()).sort(
+            (a, b) =>
+                dirRank(a) - dirRank(b) ||
+                (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+        );
         for (const dir of dirs) {
             const collapsed = !searching && !!state.docTreeCollapsed[dir.path];
-            const displayName = dir.path === "docs/flows" ? "流程" : dir.name;
+            const displayName =
+                dir.path === "docs/DOMAIN"
+                    ? "DOMAIN"
+                    : dir.path === "docs/flows"
+                      ? "FLOW"
+                      : dir.path === "docs/adr"
+                        ? "ADR"
+                        : dir.name;
             out.push(
                 ui.row(
                     {

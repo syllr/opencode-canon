@@ -7,19 +7,6 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const docSchema = require('../gui/doc-schema.js');
 
-const docsListOutput = {
-    type: 'array',
-    items: {
-        type: 'object',
-        properties: {
-            path: { type: 'string' },
-            type: { type: 'string' },
-            title: { type: 'string' },
-        },
-        required: ['path', 'type', 'title'],
-    },
-};
-
 function listDocFiles(root) {
     const docsRoot = path.join(root, 'docs');
     const out = [];
@@ -50,20 +37,19 @@ export function registerDocsTools(ctx, root) {
     return ctx.tool.transform((editor) => {
         editor.namespace({
             name: 'docs',
-            description: '当前项目 docs/**/*.md 内容文档清单：列出 frontmatter type/title；文档内容直接用普通文本文件读写。',
+            description: '当前项目 docs/**/*.md 内容文档清单：列出 frontmatter type/title；DOMAIN/DATA/ADR/FLOW 编辑走对应类型化工具，其余文档用普通文本文件读写。',
         });
 
         editor.add({
             name: 'list',
-            description: '列出当前工作区 docs/**/*.md 内容文档的路径、type 与 title，可按 type 过滤。',
+            description: '以 Markdown 清单列出当前工作区 docs/**/*.md 内容文档的路径、type 与 title，可按 type 过滤。',
             input: {
                 type: 'object',
                 properties: {
-                    type: { type: 'string', description: '可选，按文档类型过滤，如 business / flow / domain / data-model' },
+                    type: { type: 'string', description: '可选，按文档类型过滤，如 business / flow / domain / data' },
                 },
                 additionalProperties: false,
             },
-            output: docsListOutput,
             options: { namespace: 'docs', codemode: true },
             execute: async (input) => {
                 const wanted = input && typeof input.type === 'string' ? input.type.trim() : '';
@@ -80,7 +66,8 @@ export function registerDocsTools(ctx, root) {
                     if (wanted && parsed.type !== wanted) continue;
                     docs.push({ path: rel, type: parsed.type, title: parsed.title });
                 }
-                return { output: docs, content: JSON.stringify(docs, null, 2) };
+                const lines = [`# DOCS (${docs.length})`, ...docs.map((doc) => `- [${doc.type}] ${doc.title}（${doc.path}）`)];
+                return { content: lines.join('\n') };
             },
         });
     });

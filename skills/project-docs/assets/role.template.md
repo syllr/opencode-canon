@@ -1,6 +1,7 @@
 ---
 type: role
 title: {角色名}
+description: {一句话说明角色定位与覆盖范围}
 ---
 
 # {角色名}

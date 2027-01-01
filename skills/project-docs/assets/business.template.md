@@ -1,6 +1,7 @@
 ---
 type: business
 title: {业务主题标题}
+description: {一句话说明文档覆盖内容}
 ---
 
 # {业务主题标题}

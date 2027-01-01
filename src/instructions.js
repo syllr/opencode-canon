@@ -11,6 +11,7 @@ const PLAIN_ROUTING_HINT = [
   '- 默认工具矩阵（plain Code Mode，按任务类型选择合适的工具）：',
   '  1. 文本搜索（行号、计数、过滤、排除、正则、管道）：优先 shell `rg`；YAML/XML/TOML 数据解析优先 `yq`，JSON 数据解析优先 `jq`。',
   '  2. 读源码或文档正文用内置 `read`（offset/limit）；单文件精确小改用 `edit`/`write`（GPT 用 `patch`）；YAML/JSON 数据推荐用 `yq`/`jq` 解析；`execute` 用于插件工具与多步/批量/循环编排，单步直接调工具。',
+  '  3. 架构/决策/流程/领域/Data 上下文：先调用 `tools.context.index`（未列出时先 `search({ query: \'tools.context.index\' })`）取 DOMAIN/DATA/ADR/FLOW 紧凑导航索引（同时返回校验 issues），按 path 再用对应类型 get 读文档；修改用对应类型 `write` 或结构化操作（校验失败抛错不落盘；已有非法文档先用底层文本工具修复），仍不理解再按需读 L1/L2 文档。',
   '- 控制输出：先 `-l`/计数再按行段读；用 `--max-columns`、`-m`、`head`、`offset/limit` 限制结果。',
 ].join('\n');
 
@@ -23,6 +24,7 @@ const FULL_CODE_MODE_ROUTING_HINT = [
   '- 默认工具矩阵（full Code Mode）：',
   '  1. `glob`/`grep` 被官方隐藏；内置文件工具在 `execute` 里用 `tools.read`/`tools.write`/`tools.edit`（GPT 用 `tools.patch`）/`tools.shell`。',
   '  2. 搜索/解析走 `tools.shell`：文本搜索优先 `rg`、YAML/XML/TOML 数据解析优先 `yq`、JSON 数据解析优先 `jq`；未安装对应 CLI 时可用系统命令；多步/批量/循环编排用 `execute`。',
+  '  3. 架构/决策/流程/领域/Data 上下文：先调用 `tools.context.index` 取 DOMAIN/DATA/ADR/FLOW 紧凑导航索引（同时返回校验 issues），按 path 再用对应类型 get 读文档；修改用对应类型 `write` 或结构化操作（校验失败抛错不落盘；已有非法文档先用底层文本工具修复），仍不理解再按需读 L1/L2 文档。',
   '- 控制输出：先 `-l`/计数再按行段读；用 `--max-columns`、`-m`、`head`、`tools.read` offset/limit 限制结果。',
 ].join('\n');
 

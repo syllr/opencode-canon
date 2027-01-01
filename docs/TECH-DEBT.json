@@ -1,0 +1,16 @@
+{
+  "title": "技术债清单",
+  "items": [
+    {
+      "id": "structured-move-cross-type-links",
+      "kind": "可靠性",
+      "severity": "低",
+      "title": "结构化移动/重命名只重写同类型文档链接",
+      "defect": "DATA/DOMAIN/ADR/FLOW 的结构化 rename/move 只重写所属类型目录（docs/DOMAIN、docs/adr、docs/flows）内的相对链接，不扫描 L1/L2/GLOSSARY/AGENTS 等其他文档中可能引用这些路径的链接。",
+      "consequence": "被移动或重命名的文档若被其他目录文档引用，这些引用不会自动更新，可能出现未自动修复的断链。",
+      "trigger": "在 L1/L2/GLOSSARY/AGENTS 等非对应类型目录引用文档路径，并执行结构化移动或重命名时。",
+      "plan": "把全仓相对链接重写纳入移动/重命名流程，或在前置校验中拒绝存在跨目录引用且未提供更新方案的移动。",
+      "codeRefs": [{ "path": "src/doc-structured.js" }]
+    }
+  ]
+}

@@ -1,9 +1,10 @@
 ---
 type: glossary
-title: 统一术语（GLOSSARY）
+title: GLOSSARY
+description: {一句话说明术语表范围}
 ---
 
-# 统一术语（GLOSSARY）
+# GLOSSARY
 
 只登记跨业务域会撞名、同义不同名、容易混淆的术语；单域内部术语写在该域 `DOMAIN.md`。
 

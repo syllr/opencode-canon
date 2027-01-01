@@ -151,12 +151,12 @@ function classify(path) {
     if (p.startsWith("docs/L1/")) return { kind: "业务", order: 10 };
     if (p.startsWith("docs/flows/")) return { kind: "流程", order: 35 };
     if (p.startsWith("docs/L2/architecture/")) return { kind: "架构", order: 20 };
-    const domainDoc = /^docs\/L2\/([^/]+)\/(DOMAIN|DATA-MODEL)\.md$/.exec(p);
-    if (domainDoc) {
-        return domainDoc[2] === "DOMAIN"
-            ? { kind: "领域", order: 30, domain: domainDoc[1] }
-            : { kind: "数据模型", order: 40, domain: domainDoc[1] };
-    }
+    const dataDoc = /^docs\/DOMAIN\/([^/]+)\/data\/([^/]+)\.md$/.exec(p);
+    if (dataDoc) return { kind: "DATA", order: 40, domain: dataDoc[1] };
+    const domainDoc = /^docs\/DOMAIN\/([^/]+)\/DOMAIN\.md$/.exec(p);
+    if (domainDoc) return { kind: "领域", order: 30, domain: domainDoc[1] };
+    const domainChild = /^docs\/DOMAIN\/([^/]+)\//.exec(p);
+    if (domainChild) return { kind: "领域", order: 35, domain: domainChild[1] };
     if (p.startsWith("docs/L2/")) return { kind: "架构", order: 25 };
     if (p.startsWith("docs/adr/")) return { kind: "ADR", order: 60 };
     if (p.startsWith("docs/")) return { kind: "文档", order: 90 };
@@ -184,10 +184,9 @@ function deriveTitle(path, text, frontmatter) {
     const p = String(path || "").replace(/\\/g, "/");
     const info = classify(p);
     const base = basename(p);
-    if (base === "GLOSSARY") return "统一术语";
+    if (base === "GLOSSARY") return "GLOSSARY";
     if (base === "AGENTS") return "文档规范";
     if (base === "DOMAIN" && info.domain) return info.domain + " · 领域模型";
-    if (base === "DATA-MODEL" && info.domain) return info.domain + " · 数据模型";
     if (p.startsWith("docs/L1/roles/")) return "角色 · " + base;
     const heading = meaningfulHeading(text);
     if (heading) return heading;

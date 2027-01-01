@@ -16,6 +16,14 @@ const stateOutput = {
   required: ['enabled', 'mode'],
   additionalProperties: false,
 };
+const notifyDocCleanupOutput = {
+  type: 'object',
+  properties: {
+    sent: { type: 'boolean' },
+  },
+  required: ['sent'],
+  additionalProperties: false,
+};
 export const ScaffoldRpc = {
   id: 'opencode-canon',
   methods: {
@@ -51,6 +59,22 @@ export const ScaffoldRpc = {
         },
         storage_unavailable: storageError,
       },
+    },
+    notifyDocCleanup: {
+      input: {
+        type: 'object',
+        properties: {
+          sessionID: { type: 'string' },
+          directory: { type: 'string' },
+          deletedPaths: { type: 'array', items: { type: 'string' } },
+          parentPath: { type: 'string' },
+          parentTitle: { type: 'string' },
+        },
+        required: ['sessionID', 'directory', 'deletedPaths'],
+        additionalProperties: false,
+      },
+      output: notifyDocCleanupOutput,
+      errors: {},
     },
   },
   events: {},

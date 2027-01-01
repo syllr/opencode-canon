@@ -183,8 +183,32 @@ function buildFlowTree(flows) {
     return root;
 }
 
+function flowFolderPath(docPath) {
+    const rel = normalizePath(docPath);
+    const parts = rel.split("/");
+    const file = parts.pop() || "";
+    const dir = parts.join("/");
+    const name = parts[parts.length - 1] || "";
+    const stem = file.replace(/\.md$/i, "");
+    if (!dir || dir === "docs/flows" || !dir.startsWith(FLOW_ROOT)) return "";
+    return name && stem === name ? dir : "";
+}
+
+function flowParentPath(docPath) {
+    const dir = dirname(normalizePath(docPath));
+    const marker = "/children/";
+    const index = dir.lastIndexOf(marker);
+    if (index < 0) return "";
+    const parentDir = dir.slice(0, index);
+    const parentName = parentDir.split("/").pop() || "";
+    if (!parentDir.startsWith(FLOW_ROOT) || !parentName) return "";
+    return `${parentDir}/${parentName}.md`;
+}
+
 module.exports = {
     buildFlowTree,
     extractSubflowRefs,
     flowNodePath,
+    flowFolderPath,
+    flowParentPath,
 };

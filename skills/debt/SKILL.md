@@ -31,13 +31,13 @@ description: 查看/记录/清理 docs/TECH-DEBT.json 技术债清单：读列�
 
 - 必填：`kind`（设计 / 性能 / 可靠性 / 可维护性 / 兼容性 / 安全）、`severity`（高 / 中 / 低）、`title`、`defect`、`consequence`。
 - 可选：`id`、`reason`、`trigger`、`plan`、`codeRefs`（`[{ "path", "line"? }]` 关联代码位置）；`trigger` 写何时必须回来处理。
-- 校验与读写用插件技术债工具 `tools.debt.list` / `add` / `update` / `remove`（写前按技术债 schema 校验）；工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.debt' })` 获取签名再调用；`docs/TECH-DEBT.json` 不进入 7 类内容文档列表。
+- 校验与读写用插件技术债工具 `tools.debt.list` / `add` / `update` / `remove`（写前按技术债 schema 校验）；工具未在 Code Mode catalog 列出时，先在 `execute` 里 `search({ query: 'tools.debt' })` 获取签名再调用；`docs/TECH-DEBT.json` 不进入 8 类内容文档列表。
 - 向用户提及 `docs/TECH-DEBT.json` 或 `codeRefs` 文件路径时用 Markdown 超链接（如 `[docs/TECH-DEBT.json](docs/TECH-DEBT.json)`），不要用行内代码或纯文本。
 - 不得用技术债条目替代信任边界校验、防止数据丢失的错误处理、安全、无障碍或用户明确要求的东西。
 
 ## 查看（只读）
 
-- 查看用 `tools.debt.list`；新增用 `tools.debt.add`，修改用 `tools.debt.update`，删除用 `tools.debt.remove`；读取 `docs/TECH-DEBT.json` 的返回结果；文件不存在或 `items` 为空输出 `没有技术债。`
+- 查看用 `tools.debt.list`；新增用 `tools.debt.add`，修改用 `tools.debt.update`，删除用 `tools.debt.remove`；读取 `tools.debt.list` 的返回结果；文件不存在或清单为空时输出 `没有技术债。`
 - 输出 `<N> 条技术债，其中 <M> 条未写触发条件。`，逐条列出级别、标题、类型、缺陷与触发条件（缺失写 no-trigger）。
 - 缺必填字段、非法枚举或未知字段报「标记问题」。
 - 只读报告，不修改文件；详细查看与引用可打开项目视图面板的「技术债」页签。

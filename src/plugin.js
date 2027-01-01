@@ -8,6 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { registerDocsTools } from './docs-tools.js';
 import { registerPlanTools } from './plan-tools.js';
 import { registerDebtTools } from './debt-tools.js';
+import { registerAdrTools } from './adr-tools.js';
+import { registerFlowTools } from './flow-tools.js';
+import { registerDomainTools } from './domain-tools.js';
+import { registerDataTools } from './data-tools.js';
+import { registerContextTools } from './context-tools.js';
 import { DEFAULT_MODE, MODE_LABELS, normalizeMode } from './mode.js';
 import { detectCliTools, getScaffoldInstructions, isFullCodeModeTools } from './instructions.js';
 import { normalizeState, readState, writeState } from './project.js';
@@ -209,6 +214,26 @@ export default {
           const registration = await registerDebtTools(ctx, root);
           if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
         }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerAdrTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerFlowTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerDomainTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerDataTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerContextTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
       } catch (error) {
         featuresOn = false;
         await disposeFeatureRegistrations();
@@ -343,6 +368,48 @@ export default {
                   return context.error('storage_unavailable', message, {});
                 }
                 throw error;
+              }
+            },
+            notifyDocCleanup: async (input) => {
+              const sessionID = typeof input?.sessionID === 'string' ? input.sessionID.trim() : '';
+              if (!sessionID || typeof ctx.session?.synthetic !== 'function') return { sent: false };
+              const deletedPaths = Array.isArray(input?.deletedPaths)
+                ? input.deletedPaths
+                    .filter((item) => typeof item === 'string' && item.trim())
+                    .map((item) => item.trim())
+                : [];
+              if (!deletedPaths.length) return { sent: false };
+              const directory = typeof input?.directory === 'string' && input.directory.trim() ? input.directory.trim() : root;
+              const parentPath = typeof input?.parentPath === 'string' ? input.parentPath.trim() : '';
+              const parentTitle = typeof input?.parentTitle === 'string' ? input.parentTitle.trim() : '';
+              const lines = [
+                '已删除文档：',
+                ...deletedPaths.map((item) => `- ${item}`),
+                `项目：${directory}`,
+              ];
+              if (parentPath) {
+                lines.push('', `被删除的是子流程文档，父流程：${parentTitle ? `《${parentTitle}》（${parentPath}）` : parentPath}`);
+              }
+              lines.push(
+                '',
+                '请检查 docs/ 下所有文档（包括 docs/AGENTS.md、相关 L1/L2 文档与流程父子文档）中对已删除文档的引用残留，按项目文档规范清理或更新：',
+                '- 修正或删除指向已删除文档的相对链接、路径文字、表格与导航引用；',
+                '- 流程文档重点清理父流程中残留的「子流程：」链接、步骤说明与步骤编号，保持父流程其余步骤与编号连续；如父流程整步已无意义，先向用户确认；',
+                '- 保持文档当前态，不保留「已废弃 / 已迁移」占位；',
+                '- 不要修改无关内容；如果删除影响文档结构或拿不准如何调整，先向用户确认。',
+              );
+              const description = parentPath ? '已删除子流程文档，请清理父流程引用并巡检文档' : '已删除文档，请巡检文档引用';
+              try {
+                await ctx.session.synthetic({
+                  sessionID,
+                  text: lines.join('\n'),
+                  description,
+                  metadata: { displayText: description },
+                  resume: true,
+                });
+                return { sent: true };
+              } catch {
+                return { sent: false };
               }
             },
           }),

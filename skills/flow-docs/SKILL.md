@@ -9,7 +9,8 @@ description: "维护 docs/flows/** 下的流程文档（type: flow）：新建�
 
 管辖 `docs/flows/**/*.md`（`type: flow`）。流程独立于 L1 → L2 链，可引用 L1/L2 文档；与角色旅程的用户视角互补，不重复写角色流程。
 
-- 模板：先读 `assets/flow.template.md`，不要凭记忆写结构。
+- 模板：先读 `assets/flow.template.md`，不要凭记忆写结构；frontmatter 必填 `type`、`title`、`description`（一句话说明流程覆盖什么），正文不再重复首句摘要。
+- 工具：先用 `tools.context.index` 取精简导航索引，再用 `tools.flow.list` / `tools.flow.get` 读取流程树与文档（`get` 遇格式非法抛错）；写入用 `tools.flow.write` 提交完整候选稿（校验失败抛错不落盘），需要时可用 `tools.flow.create_subflow` / `move` / `rename` 等结构化操作；`issues` 清零才算完成；仍有既有非法文档才用底层文本工具修复并复验；仍不理解再读 L1/L2。
 - 文件名与目录：
   - 每个流程一个目录：`docs/flows/<流程名>/<流程名>.md`
   - 子流程放在父流程目录的 `children/` 下，递归同样结构：
@@ -45,12 +46,12 @@ description: "维护 docs/flows/** 下的流程文档（type: flow）：新建�
 
 ## 生成与更新工作流
 
-1. 先读 `assets/flow.template.md`、`docs/L2/architecture/architecture.md`（提取「应用划分」与「基础设施」的 participant 白名单；缺失组件先交 `project-docs` 补齐架构文档）、目标 `docs/flows/` 现状。
+1. 先调用 `tools.context.index` 与 `tools.flow.list` 看导航索引、流程树、引用与校验问题，再按 path 用 `tools.flow.get` 读取目标流程，读 `assets/flow.template.md`、`docs/L2/architecture/architecture.md`（提取「应用划分」与「基础设施」的 participant 白名单；缺失组件先交 `project-docs` 补齐架构文档）与目标 `docs/flows/` 现状。
 2. 确定流程边界与层级：哪些步骤内联在 `<details>`，哪些拆成 `children/` 独立子流程；不要为了拆而拆，短且只用一次的子流程保持内联。
 3. 先写主流程（业务步骤、输入输出、触发条件），再为每个需要展开的步骤写子流程时序图；子流程引用按步骤编号顺序落到父流程。
 4. 写文件前用自然语言向用户说明文档路径、流程边界、拆分与引用关系，等待用户明确确认后再写入；不贴 Markdown 原文。
-5. 更新时同步父流程引用与子流程文档；删除过期步骤和重复正文，不保留「已废弃/已迁移」占位；不自动 commit/push。
+5. 更新时同步父流程引用与子流程文档；删除过期步骤和重复正文，不保留「已废弃/已迁移」占位；写入走 `tools.flow.write` 或按需使用结构化操作（校验失败抛错不落盘），修改后再次调用 `tools.flow.list` / `tools.context.index` 校验，`issues` 清零；不自动 commit/push。
 
 ## 边界
 
-- 不写业务 L1、架构 L2、领域模型、GLOSSARY、ADR、其他目录 `AGENTS.md`；这些分别归 `project-docs`、`domain-modeling`、`agent-guide`。
+- 不写业务 L1、架构 L2、领域模型、DATA、GLOSSARY、ADR、其他目录 `AGENTS.md`；这些分别归 `project-docs`、`domain-modeling`、`agent-guide`。

@@ -13,37 +13,6 @@ function planDirectory() {
     return path.join(homedir(), '.opencode', 'plan');
 }
 
-const planListOutput = {
-    type: 'array',
-    items: {
-        type: 'object',
-        properties: {
-            name: { type: 'string' },
-            path: { type: 'string' },
-            title: { type: 'string' },
-            project: { type: 'string' },
-            modified: { type: 'number' },
-            size: { type: 'number' },
-            tasks: {
-                type: 'object',
-                properties: {
-                    todo: { type: 'number' },
-                    doing: { type: 'number' },
-                    done: { type: 'number' },
-                    skipped: { type: 'number' },
-                    total: { type: 'number' },
-                },
-                required: ['todo', 'doing', 'done', 'skipped', 'total'],
-            },
-        },
-        required: ['name', 'path', 'title', 'project', 'modified', 'size', 'tasks'],
-    },
-};
-
-function formatJson(value) {
-    return JSON.stringify(value, null, 2);
-}
-
 function normalizeProject(value) {
     return path.resolve(String(value || '').trim());
 }
@@ -151,6 +120,19 @@ function listPlans(root) {
     return out;
 }
 
+function renderPlanList(plans) {
+    const lines = [`# PLAN (${plans.length})`];
+    for (const plan of plans) {
+        const tasks = plan.tasks;
+        const modified = plan.modified ? new Date(plan.modified).toISOString() : '-';
+        lines.push(`- ${plan.title}（${plan.path}）`);
+        lines.push(
+            `  - 任务 ${tasks.done}/${tasks.total} 完成（进行中 ${tasks.doing}，待办 ${tasks.todo}，跳过 ${tasks.skipped}）；修改 ${modified}；大小 ${plan.size} B`,
+        );
+    }
+    return lines.join('\n');
+}
+
 export function registerPlanTools(ctx, root) {
     const workspace = normalizeProject(root);
     return ctx.tool.transform((editor) => {
@@ -161,14 +143,10 @@ export function registerPlanTools(ctx, root) {
 
         editor.add({
             name: "list",
-            description: "列出 ~/.opencode/plan 下 project 归属当前工作区的 Markdown 计划（name/path/title/project/modified/size/tasks），不列其他项目。",
+            description: "以 Markdown 清单列出 ~/.opencode/plan 下 project 归属当前工作区的计划（标题、path、任务进度、修改时间、大小），不列其他项目。",
             input: { type: "object", properties: {}, additionalProperties: false },
-            output: planListOutput,
             options: { namespace: "plan", codemode: true },
-            execute: async () => {
-                const plans = listPlans(workspace);
-                return { output: plans, content: formatJson(plans) };
-            },
+            execute: async () => ({ content: renderPlanList(listPlans(workspace)) }),
         });
 
         editor.add({

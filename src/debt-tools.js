@@ -10,45 +10,6 @@ const debtSchema = require('../gui/debt-schema.js');
 
 const EDITABLE_FIELDS = debtSchema.FIELD_DEFS.map((field) => field.key);
 
-const debtListOutput = {
-    type: 'object',
-    properties: {
-        path: { type: 'string' },
-        exists: { type: 'boolean' },
-        title: { type: 'string' },
-        items: {
-            type: 'array',
-            items: {
-                type: 'object',
-                properties: {
-                    id: { type: 'string' },
-                    kind: { type: 'string' },
-                    severity: { type: 'string' },
-                    title: { type: 'string' },
-                    defect: { type: 'string' },
-                    reason: { type: 'string' },
-                    consequence: { type: 'string' },
-                    trigger: { type: 'string' },
-                    plan: { type: 'string' },
-                    codeRefs: {
-                        type: 'array',
-                        items: {
-                            type: 'object',
-                            properties: {
-                                path: { type: 'string' },
-                                line: { type: 'number' },
-                            },
-                            required: ['path'],
-                        },
-                    },
-                },
-            },
-        },
-        issues: { type: 'array', items: { type: 'string' } },
-    },
-    required: ['path', 'exists', 'title', 'items', 'issues'],
-};
-
 function debtFile(root) {
     return path.join(root, debtSchema.DEBT_PATH);
 }
@@ -157,6 +118,34 @@ function fieldsInputProperties() {
     };
 }
 
+function renderDebtList(result) {
+    const lines = [`# ${result.title} (${result.items.length})`, '', `路径：${result.path}`];
+    if (!result.exists) lines.push('文件不存在。');
+    for (const item of result.items) {
+        const head = [item.id, item.title].filter(Boolean).join(' · ') || '（未命名）';
+        const meta = [item.kind, item.severity].filter(Boolean).join('/');
+        lines.push('', `- ${head}${meta ? `（${meta}）` : ''}`);
+        for (const [key, label] of [
+            ['defect', '缺陷'],
+            ['reason', '原因'],
+            ['consequence', '后果'],
+            ['trigger', '触发条件'],
+            ['plan', '计划'],
+        ]) {
+            if (item[key]) lines.push(`  - ${label}：${item[key]}`);
+        }
+        if (Array.isArray(item.codeRefs) && item.codeRefs.length) {
+            const refs = item.codeRefs.map((ref) => ref.path + (typeof ref.line === 'number' ? ':' + ref.line : ''));
+            lines.push(`  - 代码位置：${refs.join('、')}`);
+        }
+    }
+    if (result.issues.length) {
+        lines.push('', `# ISSUES (${result.issues.length})`);
+        for (const issue of result.issues) lines.push(`- ${issue}`);
+    }
+    return lines.join('\n');
+}
+
 export function registerDebtTools(ctx, root) {
     return ctx.tool.transform((editor) => {
         editor.namespace({
@@ -166,9 +155,8 @@ export function registerDebtTools(ctx, root) {
 
         editor.add({
             name: 'list',
-            description: '读取当前工作区 docs/TECH-DEBT.json，返回条目与校验问题；文件不存在时返回空列表。',
+            description: '读取当前工作区 docs/TECH-DEBT.json，以 Markdown 清单返回条目与校验问题；文件不存在时返回空清单。',
             input: { type: 'object', properties: {}, additionalProperties: false },
-            output: debtListOutput,
             options: { namespace: 'debt', codemode: true },
             execute: async () => {
                 const exists = existsSync(debtFile(root));
@@ -194,7 +182,7 @@ export function registerDebtTools(ctx, root) {
                     items: items,
                     issues: issues,
                 };
-                return { output: result, content: formatJson(result) };
+                return { content: renderDebtList(result) };
             },
         });
 

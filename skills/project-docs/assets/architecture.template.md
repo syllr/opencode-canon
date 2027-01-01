@@ -1,6 +1,7 @@
 ---
 type: architecture
 title: {架构主题标题}
+description: {一句话说明架构主题覆盖内容}
 ---
 
 # {架构主题标题}
