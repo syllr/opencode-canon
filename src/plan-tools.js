@@ -1,13 +1,12 @@
 // Plugin-native plan tools: list, read, write and remove Markdown ~/.opencode/plan files.
 
 import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { requireGui } from './gui-require.js';
 import { writeFileAtomicallyInside } from './safe-file.js';
 
-const require = createRequire(import.meta.url);
-const meta = require('../gui/meta.js');
+const meta = requireGui('meta.js');
 
 function planDirectory() {
     return path.join(homedir(), '.opencode', 'plan');

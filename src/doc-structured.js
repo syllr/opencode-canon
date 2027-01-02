@@ -3,10 +3,9 @@
 import path from 'node:path';
 import { readDocText, walkMarkdown, hasInvalidSegments } from './doc-files.js';
 import { parseAdrPath, adrPathForChain } from './doc-indexes.js';
-import { createRequire } from 'node:module';
+import { requireGui } from './gui-require.js';
 
-const require = createRequire(import.meta.url);
-const flowTree = require('../gui/flow-tree.js');
+const flowTree = requireGui('flow-tree.js');
 
 const LINK_RE = /\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g;
 

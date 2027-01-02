@@ -1,11 +1,10 @@
 // Plugin-native documentation tool: list docs/**/*.md content documents.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
+import { requireGui } from './gui-require.js';
 
-const require = createRequire(import.meta.url);
-const docSchema = require('../gui/doc-schema.js');
+const docSchema = requireGui('doc-schema.js');
 
 function listDocFiles(root) {
     const docsRoot = path.join(root, 'docs');

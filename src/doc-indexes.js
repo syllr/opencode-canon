@@ -1,14 +1,13 @@
 // Shared parsers/validators for DOMAIN, DATA, ADR and FLOW documents.
 
-import { createRequire } from 'node:module';
 import { walkMarkdown, readDocText, normalizeRel } from './doc-files.js';
+import { requireGui } from './gui-require.js';
 
-const require = createRequire(import.meta.url);
-const docSchema = require('../gui/doc-schema.js');
-const domainGraph = require('../gui/domain-graph.js');
-const dataGraph = require('../gui/data-graph.js');
-const flowTree = require('../gui/flow-tree.js');
-const { dirname, normalizeRelative, decodeUrlPath, stripLinkSuffix } = require('../gui/path-utils.js');
+const docSchema = requireGui('doc-schema.js');
+const domainGraph = requireGui('domain-graph.js');
+const dataGraph = requireGui('data-graph.js');
+const flowTree = requireGui('flow-tree.js');
+const { dirname, normalizeRelative, decodeUrlPath, stripLinkSuffix } = requireGui('path-utils.js');
 
 const DOMAIN_ROOT = 'docs/DOMAIN';
 const ADR_ROOT = 'docs/adr';
