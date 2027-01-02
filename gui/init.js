@@ -10,6 +10,8 @@ const dataGraph = require("./data-graph");
 const dataErRender = require("./data-er-render");
 const domainGraph = require("./domain-graph");
 const domainRender = require("./domain-render");
+const glossary = require("./glossary");
+const glossaryRender = require("./glossary-render");
 const flowTree = require("./flow-tree");
 const scanIgnore = require("./scan-ignore");
 const { decodeUrlPath, stripLinkSuffix } = require("./path-utils");
@@ -136,6 +138,7 @@ module.exports = plugin.defineWindow((ctx) => {
         debtPreview: { entryRef: null, embedId: null, loading: false, error: "" },
         dataGraphPreview: { docPath: null, signature: "", embedId: null, loading: false, error: "" },
         domainGraphPreview: { docPath: null, signature: "", embedId: null, loading: false, error: "" },
+        glossaryPreview: { docPath: null, signature: "", embedId: null, loading: false, error: "" },
     };
 
     function fire() {
@@ -182,6 +185,18 @@ module.exports = plugin.defineWindow((ctx) => {
         state.domainGraphPreview = { docPath: null, signature: "", embedId: null, loading: false, error: "" };
     }
 
+    function closeGlossaryPreview() {
+        const current = state.glossaryPreview;
+        if (current && current.embedId && Embeds && typeof Embeds.Close === "function") {
+            try {
+                Embeds.Close(current.embedId);
+            } catch {
+                // ignore
+            }
+        }
+        state.glossaryPreview = { docPath: null, signature: "", embedId: null, loading: false, error: "" };
+    }
+
     function handleEmbedMessage(embedId, payload) {
         if (!payload || typeof payload !== "object") return;
         if (payload.type === "doc-debug") return;
@@ -199,6 +214,28 @@ module.exports = plugin.defineWindow((ctx) => {
         }
         if (payload.type === "data-quote") {
             handleGraphQuote(embedId, payload, state.dataGraphPreview);
+            return;
+        }
+        if (payload.type === "glossary-quote") {
+            handleGraphQuote(embedId, payload, state.glossaryPreview);
+            return;
+        }
+        if (payload.type === "glossary-ui-save") {
+            if (!state.glossaryPreview || embedId !== state.glossaryPreview.embedId) return;
+            const docPath = String(payload.docPath || state.glossaryPreview.docPath || "");
+            const term = String(payload.term || "").trim();
+            const dataUrl = typeof payload.dataUrl === "string" ? payload.dataUrl : "";
+            if (!docPath || !term || !dataUrl) return;
+            const mime = typeof payload.mime === "string" ? payload.mime : "";
+            task.spawn(() => saveGlossaryUiFromDataUrl(docPath, term, dataUrl, mime, embedId));
+            return;
+        }
+        if (payload.type === "glossary-ui-delete") {
+            if (!state.glossaryPreview || embedId !== state.glossaryPreview.embedId) return;
+            const docPath = String(payload.docPath || state.glossaryPreview.docPath || "");
+            const term = String(payload.term || "").trim();
+            if (!docPath || !term) return;
+            task.spawn(() => deleteGlossaryUi(docPath, term, embedId));
             return;
         }
         if (payload.type === "debt-quote") {
@@ -389,6 +426,46 @@ module.exports = plugin.defineWindow((ctx) => {
         }
     }
 
+    async function ensureGlossaryPreview(doc, payload, signature) {
+        const current = state.glossaryPreview;
+        if (current.docPath === doc.path && current.signature === signature && (current.embedId || current.loading || current.error)) return;
+        closeGlossaryPreview();
+        const request = { docPath: doc.path, signature, embedId: null, loading: true, error: "" };
+        state.glossaryPreview = request;
+        fire();
+        if (!embedsAvailable()) {
+            request.loading = false;
+            request.error = "当前环境不支持内嵌术语预览（需要 embeds 能力）";
+            fire();
+            return;
+        }
+        try {
+            const uiImages = await loadGlossaryUiImages(payload);
+            if (disposed || state.selectedDoc !== doc.path || state.glossaryPreview !== request) return;
+            const html = glossaryRender.buildGlossaryHtml(Object.assign({}, payload, { uiImages: uiImages }));
+            if (disposed || state.selectedDoc !== doc.path || state.glossaryPreview !== request) return;
+            const embedId = await Embeds.CreateAsync({ html: html, title: doc.title || "术语表" });
+            if (disposed || state.selectedDoc !== doc.path || state.glossaryPreview !== request) {
+                try {
+                    Embeds.Close(embedId);
+                } catch {
+                    // ignore
+                }
+                return;
+            }
+            request.embedId = embedId;
+            request.loading = false;
+            request.error = "";
+            fire();
+        } catch (error) {
+            if (disposed || state.selectedDoc !== doc.path || state.glossaryPreview !== request) return;
+            request.embedId = null;
+            request.loading = false;
+            request.error = "渲染术语预览失败：" + messageOf(error);
+            fire();
+        }
+    }
+
     if (Embeds && Embeds.Message && typeof Embeds.Message.Connect === "function") {
         Embeds.Message.Connect((embedId, payload) => handleEmbedMessage(embedId, payload));
     }
@@ -397,6 +474,7 @@ module.exports = plugin.defineWindow((ctx) => {
         closeDebtPreview();
         closeDataGraphPreview();
         closeDomainGraphPreview();
+        closeGlossaryPreview();
         state.directory = directory;
         state.outlineCollapsed = {};
         state.debts = [];
@@ -2787,6 +2865,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (!previewableDoc(doc)) return;
         if (doc.type !== "data" || state.dataGraphPreview.docPath !== path || state.dataGraphPreview.error) closeDataGraphPreview();
         if (doc.type !== "domain" || state.domainGraphPreview.docPath !== path || state.domainGraphPreview.error) closeDomainGraphPreview();
+        if (doc.type !== "glossary" || state.glossaryPreview.docPath !== path || state.glossaryPreview.error) closeGlossaryPreview();
         state.selectedDoc = path;
         state.tab = TAB_DOCS;
         activateTabSurface();
@@ -3143,6 +3222,254 @@ module.exports = plugin.defineWindow((ctx) => {
         });
     }
 
+    function glossaryDomainMap() {
+        const map = {};
+        for (const doc of state.docs) {
+            if (!previewableDoc(doc) || doc.type !== "domain") continue;
+            const parsed = domainGraph.parseDomainPath(doc.path);
+            if (!parsed.valid) continue;
+            map[parsed.domain] = {
+                key: parsed.domain,
+                title: doc.title || parsed.domain,
+                description: doc.description || "",
+            };
+        }
+        return map;
+    }
+
+    function glossaryPreviewPayload(doc) {
+        const domainMap = glossaryDomainMap();
+        const parsed = glossary.parseGlossary(doc.text || "", { domains: Object.keys(domainMap) });
+        return {
+            docPath: doc.path,
+            title: doc.title || "GLOSSARY",
+            terms: parsed.terms.map((term) => ({
+                name: term.name,
+                aliases: term.aliases,
+                meaning: term.meaning,
+                allDomains: term.allDomains,
+                domains: term.domains.slice(),
+                ui: term.ui,
+            })),
+            domains: Object.keys(domainMap)
+                .sort()
+                .map((key) => domainMap[key]),
+            issues: parsed.issues.map((issue) => issue.message),
+        };
+    }
+
+    function glossaryPreviewSignature(path, payload) {
+        return JSON.stringify({ path, payload });
+    }
+
+    function imageMimeForPath(rel) {
+        const lower = String(rel || "").toLowerCase();
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".webp")) return "image/webp";
+        return "image/jpeg";
+    }
+
+    async function loadGlossaryUiImages(payload) {
+        const paths = [];
+        for (const term of (payload && payload.terms) || []) {
+            if (term && typeof term.ui === "string" && glossary.isValidUiPath(term.ui) && !paths.includes(term.ui)) paths.push(term.ui);
+        }
+        const images = {};
+        if (!Workspace || typeof Workspace.ReadBytesAsync !== "function") return images;
+        for (const rel of paths) {
+            try {
+                const bytes = await Workspace.ReadBytesAsync(rel);
+                if (!bytes || !bytes.length) continue;
+                images[rel] = `data:${imageMimeForPath(rel)};base64,${Buffer.from(bytes).toString("base64")}`;
+            } catch {
+                // 图片缺失或不可读时由渲染器显示灰色 UI 标签
+            }
+        }
+        return images;
+    }
+
+    async function saveGlossaryUiImage(docPath, termName, bytes, ext) {
+        const target = String(docPath || glossary.GLOSSARY_PATH);
+        const term = String(termName || "").trim();
+        if (!term || target !== glossary.GLOSSARY_PATH) return;
+        if (!bytes || !bytes.length) throw new Error("图片内容为空");
+        if (!Workspace || typeof Workspace.WriteFileAsync !== "function" || typeof Workspace.ReadFileAsync !== "function") {
+            throw new Error("当前环境不支持保存 UI 截图");
+        }
+        const normalizedExt = String(ext || "")
+            .toLowerCase()
+            .replace(/^\./, "");
+        if (!glossary.UI_EXTENSIONS.includes("." + normalizedExt)) throw new Error("仅支持 PNG / JPG / JPEG / WebP 图片");
+        const dest = glossary.uiAssetPath(term, normalizedExt);
+        const read = await Workspace.ReadFileAsync(target);
+        if (!read || typeof read.text !== "string") throw new Error("读取 GLOSSARY 失败");
+        const parsed = glossary.parseGlossary(read.text);
+        const currentTerm = parsed.terms.find((item) => item.name === term);
+        if (!currentTerm) throw new Error("术语不存在：" + term);
+        if (currentTerm.ui === null) throw new Error("术语没有 UI 字段：" + term);
+        const oldPath = currentTerm.ui || "";
+        const nextText = glossary.updateTermUi(read.text, term, dest);
+        let previousBytes = null;
+        let destExisted = false;
+        let canRollback = typeof Workspace.ReadBytesAsync === "function";
+        if (canRollback) {
+            try {
+                const previous = await Workspace.ReadBytesAsync(dest);
+                if (previous !== null && previous !== undefined) {
+                    previousBytes = previous;
+                    destExisted = true;
+                }
+            } catch {
+                canRollback = false;
+            }
+        }
+        const rollbackImage = async () => {
+            if (!canRollback) return;
+            try {
+                if (destExisted) {
+                    await Workspace.WriteFileAsync(dest, previousBytes);
+                } else if (typeof Workspace.DeleteFileAsync === "function") {
+                    await Workspace.DeleteFileAsync(dest);
+                }
+            } catch {
+                // ignore rollback failure
+            }
+        };
+        const writeImage = await Workspace.WriteFileAsync(dest, bytes, { createDirs: true });
+        if (!writeImage || !writeImage.ok) throw new Error((writeImage && writeImage.error) || "保存截图失败");
+        let writeDoc = null;
+        try {
+            writeDoc = await Workspace.WriteFileAsync(target, nextText);
+        } catch (error) {
+            await rollbackImage();
+            throw error;
+        }
+        if (!writeDoc || !writeDoc.ok) {
+            await rollbackImage();
+            throw new Error((writeDoc && writeDoc.error) || "更新 GLOSSARY 失败");
+        }
+        let oldFileError = "";
+        if (oldPath && oldPath !== dest && glossary.isValidUiPath(oldPath) && typeof Workspace.DeleteFileAsync === "function") {
+            const updated = glossary.parseGlossary(nextText);
+            if (!updated.terms.some((item) => item.ui === oldPath)) {
+                try {
+                    const deleted = await Workspace.DeleteFileAsync(oldPath);
+                    if (deleted && deleted.ok === false) oldFileError = deleted.error || "删除失败";
+                } catch (error) {
+                    oldFileError = messageOf(error);
+                }
+            }
+        }
+        const wasSelected = state.selectedDoc === target;
+        if (wasSelected) closeGlossaryPreview();
+        await reloadDocFromDisk(target, false);
+        if (wasSelected) fire();
+        if (oldFileError) Toast.Info("UI 截图已替换，但旧文件删除失败：" + oldFileError);
+    }
+
+    function notifyGlossaryUiError(embedId, message) {
+        if (!embedId || !Embeds || typeof Embeds.PostMessage !== "function") return;
+        try {
+            Embeds.PostMessage(embedId, { type: "glossary-ui-save-error", message: String(message || "操作失败") });
+        } catch {
+            // ignore
+        }
+    }
+
+    async function saveGlossaryUiFromDataUrl(docPath, termName, dataUrl, mime, embedId) {
+        try {
+            const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/.exec(String(dataUrl || ""));
+            if (!match) throw new Error("图片数据格式不合法");
+            const type = String(mime || match[1] || "").toLowerCase();
+            let ext = "";
+            if (type === "image/png") ext = "png";
+            else if (type === "image/jpeg" || type === "image/jpg") ext = "jpg";
+            else if (type === "image/webp") ext = "webp";
+            if (!ext) throw new Error("仅支持 PNG / JPG / WebP 截图");
+            const bytes = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
+            if (!bytes.length) throw new Error("图片内容为空");
+            await saveGlossaryUiImage(docPath, termName, bytes, ext);
+        } catch (error) {
+            Toast.Info("保存 UI 截图失败：" + messageOf(error));
+            notifyGlossaryUiError(embedId, messageOf(error));
+        }
+    }
+
+    async function deleteGlossaryUi(docPath, termName, embedId) {
+        try {
+            const target = String(docPath || glossary.GLOSSARY_PATH);
+            const term = String(termName || "").trim();
+            if (!term || target !== glossary.GLOSSARY_PATH) throw new Error("参数不合法");
+            if (!Workspace || typeof Workspace.WriteFileAsync !== "function" || typeof Workspace.ReadFileAsync !== "function") {
+                throw new Error("当前环境不支持删除 UI 截图");
+            }
+            const read = await Workspace.ReadFileAsync(target);
+            if (!read || typeof read.text !== "string") throw new Error("读取 GLOSSARY 失败");
+            const parsed = glossary.parseGlossary(read.text);
+            const currentTerm = parsed.terms.find((item) => item.name === term);
+            if (!currentTerm) throw new Error("术语不存在：" + term);
+            if (currentTerm.ui === null) throw new Error("术语没有 UI 字段：" + term);
+            const oldPath = currentTerm.ui || "";
+            const nextText = glossary.updateTermUi(read.text, term, "");
+            const writeDoc = await Workspace.WriteFileAsync(target, nextText);
+            if (!writeDoc || !writeDoc.ok) throw new Error((writeDoc && writeDoc.error) || "更新 GLOSSARY 失败");
+            let deleteError = "";
+            if (oldPath && glossary.isValidUiPath(oldPath) && typeof Workspace.DeleteFileAsync === "function") {
+                const updated = glossary.parseGlossary(nextText);
+                if (!updated.terms.some((item) => item.ui === oldPath)) {
+                    try {
+                        const deleted = await Workspace.DeleteFileAsync(oldPath);
+                        if (deleted && deleted.ok === false) deleteError = deleted.error || "删除失败";
+                    } catch (error) {
+                        deleteError = messageOf(error);
+                    }
+                }
+            }
+            const wasSelected = state.selectedDoc === target;
+            if (wasSelected) closeGlossaryPreview();
+            await reloadDocFromDisk(target, false);
+            if (wasSelected) fire();
+            if (deleteError) Toast.Info("UI 截图已移除，但旧文件删除失败：" + deleteError);
+        } catch (error) {
+            Toast.Info("删除 UI 截图失败：" + messageOf(error));
+            notifyGlossaryUiError(embedId, messageOf(error));
+        }
+    }
+
+    function renderGlossaryDocInfo(view, doc, deleteButton) {
+        const payload = glossaryPreviewPayload(doc);
+        const signature = glossaryPreviewSignature(doc.path, payload);
+        const preview = state.glossaryPreview;
+        const same = preview.docPath === doc.path && preview.signature === signature;
+        if (!same) task.spawn(() => ensureGlossaryPreview(doc, payload, signature));
+        let body;
+        if (same && preview.embedId) {
+            body = ui.embed({
+                key: "glossary-preview-embed-" + preview.embedId,
+                embed: preview.embedId,
+                w: "full",
+                h: "full",
+                grow: 1,
+                minH: 0,
+                radius: 0,
+            });
+        } else if (same && preview.error) {
+            body = emptyState(preview.error);
+        } else {
+            body = loadingState("渲染术语预览…");
+        }
+        const actionRow = deleteButton
+            ? ui.row({ key: "doc-glossary-actions-" + doc.path, w: "full", minW: 0, gap: 4, align: "center", px: 4, py: 2 }, [
+                  ui.spacer(),
+                  deleteButton,
+              ])
+            : null;
+        return ui.col({ key: "doc-glossary-" + doc.path, w: "full", h: "full", minH: 0, grow: 1 }, [
+            ...(actionRow ? [actionRow] : []),
+            ui.col({ key: "doc-glossary-body-" + doc.path, w: "full", grow: 1, minH: 0 }, [body]),
+        ]);
+    }
+
     function renderDomainDocInfo(view, doc, deleteButton) {
         const graph = domainPreviewGraph(doc, domainGraph.buildGraph(listedDocs()));
         const signature = domainGraphSignature(doc.path, graph);
@@ -3231,18 +3558,27 @@ module.exports = plugin.defineWindow((ctx) => {
                 : null;
             if (selected.type === "domain") {
                 if (state.dataGraphPreview.docPath || state.dataGraphPreview.embedId) closeDataGraphPreview();
+                if (state.glossaryPreview.docPath || state.glossaryPreview.embedId) closeGlossaryPreview();
                 return renderDomainDocInfo(view, selected, deleteButton);
             }
             if (selected.type === "data") {
                 if (state.domainGraphPreview.docPath || state.domainGraphPreview.embedId) closeDomainGraphPreview();
+                if (state.glossaryPreview.docPath || state.glossaryPreview.embedId) closeGlossaryPreview();
                 return renderDataDocInfo(view, selected, deleteButton);
+            }
+            if (selected.type === "glossary") {
+                if (state.dataGraphPreview.docPath || state.dataGraphPreview.embedId) closeDataGraphPreview();
+                if (state.domainGraphPreview.docPath || state.domainGraphPreview.embedId) closeDomainGraphPreview();
+                return renderGlossaryDocInfo(view, selected, deleteButton);
             }
             if (state.dataGraphPreview.docPath || state.dataGraphPreview.embedId) closeDataGraphPreview();
             if (state.domainGraphPreview.docPath || state.domainGraphPreview.embedId) closeDomainGraphPreview();
+            if (state.glossaryPreview.docPath || state.glossaryPreview.embedId) closeGlossaryPreview();
             return renderMarkdownOutline(view, selected.path, selected.headings, "该文档没有标题", deleteButton);
         }
         if (state.dataGraphPreview.docPath || state.dataGraphPreview.embedId) closeDataGraphPreview();
         if (state.domainGraphPreview.docPath || state.domainGraphPreview.embedId) closeDomainGraphPreview();
+        if (state.glossaryPreview.docPath || state.glossaryPreview.embedId) closeGlossaryPreview();
         return emptyState("选择左侧文档查看标题骨架。");
     }
 
@@ -3398,6 +3734,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (state.selectedDoc === doc.path) state.selectedDoc = null;
         if (state.dataGraphPreview.docPath === doc.path) closeDataGraphPreview();
         if (state.domainGraphPreview.docPath === doc.path) closeDomainGraphPreview();
+        if (state.glossaryPreview.docPath === doc.path) closeGlossaryPreview();
         state.docs = state.docs.filter((item) => !matches(item.path));
         for (const key of Object.keys(state.docByPath)) {
             if (matches(key)) delete state.docByPath[key];
@@ -4088,13 +4425,8 @@ module.exports = plugin.defineWindow((ctx) => {
             return renderProjectGate(view);
         }
         const tabItems = [
-            { id: TAB_DOCS, label: "文档", icon: "file-document", badge: String(listedDocs().length) },
-            {
-                id: TAB_PLANS,
-                label: "计划",
-                icon: "checklist",
-                badge: state.plans.length > 0 ? String(state.plans.length) : undefined,
-            },
+            { id: TAB_DOCS, label: "文档", icon: "file-document" },
+            { id: TAB_PLANS, label: "计划", icon: "checklist" },
             {
                 id: TAB_MATERIALS,
                 label: "资料",

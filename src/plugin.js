@@ -12,6 +12,7 @@ import { registerAdrTools } from './adr-tools.js';
 import { registerFlowTools } from './flow-tools.js';
 import { registerDomainTools } from './domain-tools.js';
 import { registerDataTools } from './data-tools.js';
+import { registerGlossaryTools } from './glossary-tools.js';
 import { registerContextTools } from './context-tools.js';
 import { DEFAULT_MODE, MODE_LABELS, normalizeMode } from './mode.js';
 import { detectCliTools, getScaffoldInstructions, isFullCodeModeTools } from './instructions.js';
@@ -228,6 +229,10 @@ export default {
         }
         if (typeof ctx.tool?.transform === 'function') {
           const registration = await registerDataTools(ctx, root);
+          if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
+        }
+        if (typeof ctx.tool?.transform === 'function') {
+          const registration = await registerGlossaryTools(ctx, root);
           if (registration && typeof registration.dispose === 'function') featureDisposers.push(registration);
         }
         if (typeof ctx.tool?.transform === 'function') {

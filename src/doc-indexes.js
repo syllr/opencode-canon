@@ -1,5 +1,7 @@
 // Shared parsers/validators for DOMAIN, DATA, ADR and FLOW documents.
 
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { walkMarkdown, readDocText, normalizeRel } from './doc-files.js';
 import { requireGui } from './gui-require.js';
 
@@ -7,11 +9,13 @@ const docSchema = requireGui('doc-schema.js');
 const domainGraph = requireGui('domain-graph.js');
 const dataGraph = requireGui('data-graph.js');
 const flowTree = requireGui('flow-tree.js');
+const glossary = requireGui('glossary.js');
 const { dirname, normalizeRelative, decodeUrlPath, stripLinkSuffix } = requireGui('path-utils.js');
 
 const DOMAIN_ROOT = 'docs/DOMAIN';
 const ADR_ROOT = 'docs/adr';
 const FLOW_ROOT = 'docs/flows';
+const GLOSSARY_PATH = 'docs/GLOSSARY.md';
 const LINK_RE = /\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+["'][^"']*["'])?\s*\)/g;
 
 function sortIssues(issues) {
@@ -411,7 +415,36 @@ export function listData(root, overrides) {
     return { items, relations, issues };
 }
 
+export function listGlossary(root, overrides) {
+    let text = null;
+    try {
+        text = readDocText(root, GLOSSARY_PATH, overrides);
+    } catch {
+        text = null;
+    }
+    if (text === null) {
+        return { path: GLOSSARY_PATH, exists: false, title: '', description: '', terms: [], issues: [] };
+    }
+    const domainKeys = new Set();
+    for (const rel of walkMarkdown(root, DOMAIN_ROOT, overrides)) {
+        const parsed = domainGraph.parseDomainPath(rel);
+        if (parsed.valid) domainKeys.add(parsed.domain);
+    }
+    const rootAbs = path.resolve(root);
+    return {
+        exists: true,
+        ...glossary.parseGlossary(text, {
+            domains: domainKeys,
+            fileExists: (rel) => existsSync(path.join(rootAbs, rel)),
+        }),
+    };
+}
+
 export const docKinds = {
+    glossary: {
+        validPath: (rel) => normalizeRel(rel) === GLOSSARY_PATH,
+        listForValidation: (root, overrides) => listGlossary(root, overrides),
+    },
     domain: {
         validPath: (rel) => domainGraph.parseDomainPath(rel).valid,
         listForValidation: (root, overrides) => listDomains(root, overrides),
@@ -482,6 +515,7 @@ export function validateWorkspaceChanges(root, changes) {
 function collectAllIssues(root, overrides) {
     const out = [];
     for (const [kind, name] of [
+        ['glossary', 'GLOSSARY'],
         ['domain', 'DOMAIN'],
         ['data', 'DATA'],
         ['adr', 'ADR'],

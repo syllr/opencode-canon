@@ -54,4 +54,4 @@ description: "维护 docs/flows/** 下的流程文档（type: flow）：新建�
 
 ## 边界
 
-- 不写业务 L1、架构 L2、领域模型、DATA、GLOSSARY、ADR、其他目录 `AGENTS.md`；这些分别归 `project-docs`、`domain-modeling`、`agent-guide`。
+- 不写业务 L1、架构 L2（`project-docs`）、领域模型（`domain-docs`）、DATA（`data-docs`）、GLOSSARY（`glossary-docs`）、ADR（`adr-docs`）、其他目录 `AGENTS.md`（`agent-guide`）；`docs/AGENTS.md` 归 `project-docs`。

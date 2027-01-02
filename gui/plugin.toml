@@ -2,6 +2,6 @@ id = "opencode-canon"
 name = "OpenCode Canon"
 version = "0.1.0"
 contract = "1.22"
-description = "项目视图面板：Markdown 文档与流程树标题骨架、DOMAIN 实体拓扑图、DATA ER 拓扑图、原生预览、Markdown 计划、资料浏览与 docs/TECH-DEBT.json 技术债清单"
+description = "项目视图面板：Markdown 文档与流程树标题骨架、DOMAIN 实体拓扑图、DATA ER 拓扑图、GLOSSARY 术语卡片（双视图、UI 截图）、原生预览、Markdown 计划、资料浏览与 docs/TECH-DEBT.json 技术债清单"
 entry = "init.js"
 capabilities = ["process", "server-rpc", "embeds", "workspace-write"]

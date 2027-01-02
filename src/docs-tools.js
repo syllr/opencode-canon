@@ -36,7 +36,7 @@ export function registerDocsTools(ctx, root) {
     return ctx.tool.transform((editor) => {
         editor.namespace({
             name: 'docs',
-            description: '当前项目 docs/**/*.md 内容文档清单：列出 frontmatter type/title；DOMAIN/DATA/ADR/FLOW 编辑走对应类型化工具，其余文档用普通文本文件读写。',
+            description: '当前项目 docs/**/*.md 内容文档清单：列出 frontmatter type/title；DOMAIN/DATA/ADR/FLOW/GLOSSARY 编辑走对应类型化工具，其余文档用普通文本文件读写。',
         });
 
         editor.add({
